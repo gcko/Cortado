@@ -508,6 +508,7 @@ load_modules() {
         cached_probe() { REPLY=; }
         _snapshot_probe_cache() { :; }
         init_cache() { return 1; }
+        echo_reply() { :; }
         is_compact() { [[ "${DISPLAY_MODE:-normal}" == compact || "${1:-}" == true ]]; }
         get_icon() { echo "$1"; }
         get_icon_reply() { REPLY="$1"; }
@@ -995,18 +996,40 @@ measure_wrap_width() {
     scan_layout "$text" "$2" -1 "${3:-0}"
 }
 
+# Set REPLY to the terminal's width for the layout: TERMINAL_WIDTH, else the
+# COLUMNS the render inherited (tput would print it back), else what tput says.
+# Only a plain 1 to 9999 is taken from COLUMNS: tput reads 010 as 8, and 08 or
+# 99999 as unset.
+terminal_width_reply() {
+    REPLY=${TERMINAL_WIDTH:-}
+    [ -z "$REPLY" ] || return 0
+    case "${COLUMNS-}" in
+        [1-9]|[1-9][0-9]|[1-9][0-9][0-9]|[1-9][0-9][0-9][0-9])
+            if project_config_inherited COLUMNS; then
+                REPLY=$COLUMNS
+                return 0
+            fi ;;
+    esac
+    REPLY=$(tput cols 2>/dev/null || echo "${COLUMNS:-200}")
+    REPLY=${REPLY:-200}
+}
+
 wrap_at_separators() {
+    wrap_at_separators_reply "$@"
+    echo "$REPLY"
+}
+
+# wrap_at_separators_reply <sections> <separator> [reserve] [width]
+wrap_at_separators_reply() {
     local sections="$1"
     local separator="$2"
     local right_reserve="${3:-20}"
 
     # Get terminal width
-    local term_width
-    if [ -n "${TERMINAL_WIDTH:-}" ]; then
-        term_width="$TERMINAL_WIDTH"
-    else
-        term_width=$(tput cols 2>/dev/null || echo "${COLUMNS:-200}")
-        term_width=${term_width:-200}
+    local term_width="${4:-}"
+    if [ -z "$term_width" ]; then
+        terminal_width_reply
+        term_width=$REPLY
     fi
 
     local max_line_width=$((term_width - right_reserve))
@@ -1068,7 +1091,7 @@ wrap_at_separators() {
         fi
     fi
 
-    echo "$output"
+    REPLY=$output
 }
 
 # =============================================================================
@@ -1256,7 +1279,17 @@ render_statusline() {
         smart)
             # Smart mode (default): join with separator, wrap at separator boundaries
             # when content would exceed terminal width minus reserve
-            output=$(wrap_at_separators "$sections" "$render_separator" "$right_reserve")
+            terminal_width_reply
+            case "$REPLY" in
+                # Not a plain number: the layout's arithmetic may stop, so a
+                # $( ) contains it.
+                ''|0?*|*[!0-9]*)
+                    output=$(wrap_at_separators "$sections" "$render_separator" "$right_reserve" "$REPLY") ;;
+                *)
+                    wrap_at_separators_reply "$sections" "$render_separator" "$right_reserve" "$REPLY"
+                    echo_reply
+                    output=$REPLY ;;
+            esac
             ;;
         newline)
             # Newline mode: join all with separator, add newline at end
@@ -1285,13 +1318,8 @@ render_statusline() {
                     output="${output}${render_separator}${section}"
                 fi
             done <<< "$sections"
-            local term_width
-            if [ -n "${TERMINAL_WIDTH:-}" ]; then
-                term_width="$TERMINAL_WIDTH"
-            else
-                term_width=$(tput cols 2>/dev/null || echo "${COLUMNS:-200}")
-                term_width=${term_width:-200}
-            fi
+            terminal_width_reply
+            local term_width=$REPLY
             local output_len
             measure_wrap_width "$output" output_len
             local remainder=$((output_len % term_width))
@@ -1314,13 +1342,8 @@ render_statusline() {
                     output="${output}${render_separator}${section}"
                 fi
             done <<< "$sections"
-            local term_width
-            if [ -n "${TERMINAL_WIDTH:-}" ]; then
-                term_width="$TERMINAL_WIDTH"
-            else
-                term_width=$(tput cols 2>/dev/null || echo "${COLUMNS:-200}")
-                term_width=${term_width:-200}
-            fi
+            terminal_width_reply
+            local term_width=$REPLY
             local available_width=$((term_width - right_reserve))
             (( available_width >= 0 )) || available_width=0
             local output_len

@@ -143,5 +143,18 @@ else
     fail "narrow truncation measures only the visible start of a long CJK label (scanned $scans code points)"
 fi
 
+# An inherited COLUMNS is the width tput would print, so tput is not asked. Only
+# a plain 1 to 9999 counts: tput reads the others its own way (#121).
+columns_render() {
+    COLUMNS="$1" CORTADO_CONF_ALLOW_BASH=1 render C.UTF-8 "$payload" "tput() { echo $2; }"
+}
+for layout_columns in 16 9999; do
+    assert_eq "COLUMNS=$layout_columns is the width" '📁 tmp | 🤖 Opus' "$(columns_render "$layout_columns" 15)"
+done
+assert_eq 'a narrow COLUMNS is the width' $'📁 tmp\n🤖 Opus' "$(columns_render 15 200)"
+for layout_columns in '' 0 08 010 10000 ' 15' 1e3 -5; do
+    assert_eq "COLUMNS=[$layout_columns] is left to tput" $'📁 tmp\n🤖 Opus' "$(columns_render "$layout_columns" 15)"
+done
+
 printf '\nResults: %d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]
