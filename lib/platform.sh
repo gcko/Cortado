@@ -86,3 +86,44 @@ cortado_utc_epoch() {
         date -u -d "$1" +%s 2>/dev/null ||
         echo 0
 }
+
+# --- what the user's shell finds on PATH -------------------------------------
+# install.sh and doctor run under bash, which expands a literal ~ at the start
+# of a PATH entry when it looks a command up. zsh and dash do not, so their
+# users cannot run by name what only such an entry holds.
+
+# Said beside PATH advice when such an entry is why the advice is given.
+CORTADO_LITERAL_PATH_NOTE='A PATH entry written with a literal ~ is not searched by every shell (zsh and dash skip it).'
+
+# cortado_login_path - REPLY is PATH as the login shell ($SHELL) searches it:
+# entries starting with ~ are dropped unless that shell is bash.
+cortado_login_path() {
+    local entry rest="${PATH:-}:" kept=''
+    REPLY="${PATH:-}"
+    case "${SHELL:-}" in bash|*/bash) return 0 ;; esac
+    while [ -n "$rest" ]; do
+        entry="${rest%%:*}"
+        rest="${rest#*:}"
+        case "$entry" in
+            '~'*) ;;
+            *) kept="$kept$entry:" ;;
+        esac
+    done
+    REPLY="${kept%:}"
+}
+
+# cortado_path_has_dir <dir> <path> - true when an absolute entry of <path> is
+# <dir>, however it is spelled. A leading ~ or ~/ stands for HOME.
+cortado_path_has_dir() {
+    local entry rest="$2:"
+    while [ -n "$rest" ]; do
+        entry="${rest%%:*}"
+        rest="${rest#*:}"
+        # shellcheck disable=SC2088 # The literal ~ is what is being matched.
+        case "$entry" in '~'|'~/'*) entry="${HOME:-}${entry#?}" ;; esac
+        case "$entry" in
+            /*) [ "$entry" -ef "$1" ] && return 0 ;;
+        esac
+    done
+    return 1
+}

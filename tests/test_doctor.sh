@@ -402,6 +402,47 @@ assert_eq 'a cortado on PATH from another copy exits 0' 0 "$status"
 assert_match 'the command is found' '^ok +cortado command: ' "$out"
 assert_contains 'it says another copy is on PATH' 'another copy of cortado' "$out"
 
+# A literal ~ in PATH: bash finds the command through it, zsh and dash do not.
+LITERAL_NOTE='A PATH entry written with a literal ~ is not searched by every shell (zsh and dash skip it)'
+literal_case() {
+    new_case
+    rm "$bin/cortado"
+    ln -s "$COPY/cortado.sh" "$home/.local/bin/cortado"
+    DOCTOR_PATH="$SHIMS:~/.local/bin:$TOOLS:$(dirname "$JQ_BIN"):$(dirname "$PERL_BIN")"
+    DOCTOR_ENV="SHELL=$1"
+}
+literal_case /bin/bash; healthy_settings
+doctor
+assert_eq 'bash with a literal ~ entry exits 0' 0 "$status"
+assert_match 'bash with a literal ~ entry finds the command' '^ok +cortado command: ' "$out"
+literal_case /bin/bash
+doctor
+assert_contains 'bash with a literal ~ entry: a fix names cortado' 'fix: cortado setup' "$out"
+
+literal_case /bin/zsh; healthy_settings
+doctor
+assert_eq 'zsh with only a literal ~ entry exits 1' 1 "$status"
+assert_match 'zsh with only a literal ~ entry: the command is not on PATH' '^FAIL +cortado command: not on PATH' "$out"
+assert_contains 'its fix adds ~/.local/bin to PATH' 'export PATH="$HOME/.local/bin:$PATH"' "$out"
+assert_contains 'it says why' "$LITERAL_NOTE" "$out"
+literal_case /bin/zsh
+doctor
+assert_contains 'zsh with only a literal ~ entry: a fix names this copy by path' \
+    "fix: $(quoted "$COPY/cortado.sh") setup" "$out"
+
+literal_case /bin/zsh; healthy_settings
+DOCTOR_PATH="$DOCTOR_PATH:$home/.local/bin"
+doctor
+assert_eq 'zsh with an absolute entry too exits 0' 0 "$status"
+assert_match 'zsh with an absolute entry too finds the command' '^ok +cortado command: ' "$out"
+
+new_case; healthy_settings
+rm "$bin/cortado"
+ln -s "$COPY/cortado.sh" "$home/.local/bin/cortado"
+DOCTOR_ENV="SHELL=/bin/zsh"
+doctor
+assert_not_contains 'with no literal entry, nothing is said about ~' "$LITERAL_NOTE" "$out"
+
 # ---------------------------------------------------------------------------
 echo "== lines a config skips"
 new_case; healthy_settings

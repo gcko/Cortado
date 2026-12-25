@@ -102,6 +102,12 @@ _installer_lib_missing() {
     _installer_lib_missing "$SCRIPT_DIR/lib/statusline-settings.sh"
     return 1 2>/dev/null || exit 1
 }
+# Exits when run, returns when sourced (return fails outside a sourced file).
+# shellcheck source=lib/platform.sh disable=SC2317
+{ [ -r "$SCRIPT_DIR/lib/platform.sh" ] && . "$SCRIPT_DIR/lib/platform.sh"; } || {
+    _installer_lib_missing "$SCRIPT_DIR/lib/platform.sh"
+    return 1 2>/dev/null || exit 1
+}
 
 CLAUDE_DIR="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
 case "$CLAUDE_DIR" in
@@ -1011,29 +1017,30 @@ emoji() {
     fi
 }
 
-# Print functions
+# Print functions. Only the colours go through %b: the text is often a path, and
+# a backslash in it must not be read as an escape.
 print_info() {
     local icon=$(emoji "i" "i")
-    echo -e "${BLUE}${icon}${NC} $1"
+    printf '%b%s%b %s\n' "$BLUE" "$icon" "$NC" "$1"
 }
 
 print_success() {
     local icon=$(emoji "$(printf '\xE2\x9C\x93')" "+")
-    echo -e "${GREEN}${icon}${NC} $1"
+    printf '%b%s%b %s\n' "$GREEN" "$icon" "$NC" "$1"
 }
 
 print_warning() {
     local icon=$(emoji "!" "!")
-    echo -e "${YELLOW}${icon}${NC} $1"
+    printf '%b%s%b %s\n' "$YELLOW" "$icon" "$NC" "$1"
 }
 
 print_error() {
     local icon=$(emoji "x" "x")
-    echo -e "${RED}${icon}${NC} $1"
+    printf '%b%s%b %s\n' "$RED" "$icon" "$NC" "$1"
 }
 
 print_header() {
-    echo -e "${BOLD}${CYAN}$1${NC}"
+    printf '%b%s%b\n' "$BOLD$CYAN" "$1" "$NC"
 }
 
 get_module_description() { printf '%s\n' "${1#*:*:*:}"; }
@@ -2097,19 +2104,6 @@ _cortado_command_is_ours() {
     [ "${text%.}" = "$2" ]
 }
 
-# True when an absolute PATH entry is directory $1, however it is spelled.
-_cortado_command_on_path() {
-    local entry rest="${PATH:-}:"
-    while [ -n "$rest" ]; do
-        entry="${rest%%:*}"
-        rest="${rest#*:}"
-        case "$entry" in
-            /*) [ "$entry" -ef "$1" ] && return 0 ;;
-        esac
-    done
-    return 1
-}
-
 # Link ~/.local/bin/cortado to runtime $1. Never fails the install: anything
 # in the way is reported and left. Sets _CORTADO_COMMAND_ON_PATH=true when the
 # command is in place and runs by name.
@@ -2163,7 +2157,8 @@ install_cortado_command() {
         fi
     fi
 
-    if _cortado_command_on_path "$bin"; then
+    cortado_login_path
+    if cortado_path_has_dir "$bin" "$REPLY"; then
         _CORTADO_COMMAND_ON_PATH=true
         return 0
     fi
@@ -2178,6 +2173,9 @@ install_cortado_command() {
     printf '    zsh:  add to ~/.zshrc:   %s\n' 'export PATH="$HOME/.local/bin:$PATH"'
     # shellcheck disable=SC2016
     printf '    bash: add to %s:  %s\n' "$bash_rc" 'export PATH="$HOME/.local/bin:$PATH"'
+    if cortado_path_has_dir "$bin" "${PATH:-}"; then
+        printf '    %s\n' "$CORTADO_LITERAL_PATH_NOTE"
+    fi
 }
 
 # An update leaves the installed copy with the command a fresh install makes.
@@ -2353,8 +2351,8 @@ do_install() (
         local existing_command=$(echo "$detection" | sed -n '2p')
         local existing_files=$(echo "$detection" | tail -n +3)
 
-        [ -n "$existing_command" ] && echo -e "  Current command: ${CYAN}$existing_command${NC}"
-        [ -n "$existing_files" ] && echo -e "  Existing files: ${YELLOW}$existing_files${NC}"
+        [ -n "$existing_command" ] && printf '  Current command: %b%s%b\n' "$CYAN" "$existing_command" "$NC"
+        [ -n "$existing_files" ] && printf '  Existing files: %b%s%b\n' "$YELLOW" "$existing_files" "$NC"
 
         echo ""
         echo -e "${YELLOW}${BOLD}WARNING:${NC} Installing will overwrite your existing statusline."
@@ -2648,7 +2646,7 @@ do_install() (
 
     if [ -f "$BACKUP_MANIFEST" ]; then
         echo -e "${GREEN}Your previous statusline was backed up.${NC}"
-        echo -e "To restore it, run: ${CYAN}$0 --uninstall${NC}"
+        printf 'To restore it, run: %b%s --uninstall%b\n' "$CYAN" "$0" "$NC"
         echo ""
     fi
     exit 0

@@ -110,12 +110,19 @@ _doctor_resolve() {
     REPLY="$path"
 }
 
+# Set REPLY to the cortado the login shell finds by name, or fail. Doctor runs
+# under bash, whose own lookup reaches PATH entries other shells do not.
+_doctor_lookup_cortado() {
+    cortado_login_path
+    REPLY=$(PATH="$REPLY"; command -v cortado 2>/dev/null) && [ -n "$REPLY" ]
+}
+
 # How to start this copy in a fix: by name when the cortado command is this
 # copy, else by its path. Sets _DOCTOR_SELF.
 _doctor_find_self() {
     local found self="$SCRIPT_DIR/cortado.sh" REPLY
     _DOCTOR_SELF=
-    if found=$(command -v cortado 2>/dev/null) && [ -n "$found" ] && [ "$found" -ef "$self" ]; then
+    if _doctor_lookup_cortado && found="$REPLY" && [ "$found" -ef "$self" ]; then
         _DOCTOR_SELF=cortado
         return
     fi
@@ -666,7 +673,8 @@ _doctor_check_command() {
     local found q resolved rq link="${HOME:-}/.local/bin/cortado" self="$SCRIPT_DIR/cortado.sh" REPLY qs
     local rc
     _doctor_quote "$self"; qs="$REPLY"
-    if found=$(command -v cortado 2>/dev/null) && [ -n "$found" ]; then
+    if _doctor_lookup_cortado; then
+        found="$REPLY"
         _doctor_clean "$found" 200
         q="$REPLY"
         resolved="$found"
@@ -687,10 +695,13 @@ _doctor_check_command() {
         return
     fi
     if [ -n "${HOME:-}" ] && [ -L "$link" ] && [ -e "$link" ]; then
+        local note=''
+        cortado_path_has_dir "${link%/*}" "${PATH:-}" && note="$CORTADO_LITERAL_PATH_NOTE"
         # shellcheck disable=SC2016 # The line is printed for the user's shell to expand.
         _doctor_fail 'cortado command: not on PATH' 'export PATH="$HOME/.local/bin:$PATH"' \
             "$link exists, but its directory is not on PATH." \
-            'Add the line to ~/.zshrc (zsh) or ~/.bashrc or ~/.bash_profile (bash), then open a new terminal.'
+            'Add the line to ~/.zshrc (zsh) or ~/.bashrc or ~/.bash_profile (bash), then open a new terminal.' \
+            ${note:+"$note"}
         return
     fi
     rc="mkdir -p \"\$HOME/.local/bin\" && ln -s $qs \"\$HOME/.local/bin/cortado\""
