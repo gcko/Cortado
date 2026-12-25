@@ -10,7 +10,19 @@ shared git and pull request capabilities.
 
 Resolve each issue by owner, repository and number; retain its URL and API ID. REST relationship
 writes use the numeric API ID (`gh api repos/gcko/Cortado/issues/<n> --jq .id`), not the issue
-number. GitHub Projects boards and their custom fields are outside this adapter.
+number.
+
+**Project boards.** Use a board only for scope and Status; leave its other fields alone. When the
+target is a board, or the scope's issues are already on one, keep each issue's Status current and
+read it back: `In Progress` when its build starts, `Todo` if it is paused, `Done` when it closes.
+Use the board's own option names (`gh project field-list <N> --owner gcko --format json`):
+
+```bash
+gh project item-edit <N> --owner gcko --url https://github.com/gcko/Cortado/issues/<n> \
+  --field Status --value "In Progress"
+```
+
+A token without the `project` scope cannot do this: say so once, and carry on without the board.
 
 ## Load
 
@@ -47,6 +59,18 @@ re-run later can return a different set, so the plan's list, plus what this run 
 the scope from then on. A listed issue with native children is expanded as a parent is; children of
 an unlisted parent are not added. A list has no container to reconcile or close: the finish report
 is the record.
+
+**Project-board entrypoint:** the scope is the board's open `gcko/Cortado` issues, frozen by number as
+an issue list. A view's filter is not applied, so print the list and let the owner cut it:
+
+```bash
+gh project item-list <N> --owner gcko --limit 500 --format json --jq '.items[]
+  | select(.content.type == "Issue" and .content.repository == "gcko/Cortado" and .status != "Done")
+  | [.content.number, .status, .content.title] | @tsv'
+```
+
+Confirm each issue's state with the issues API, since a board Status can be stale. If `totalCount`
+is over 500, raise the limit.
 
 Use native membership as authority. A Markdown checklist, a body mention and a pull request link do
 not make an issue a child. Page sub-issues, comments, dependencies and issue and pull request
@@ -88,9 +112,9 @@ Before building, read the contract notes in the issue, all ancestor issue commen
 are contextual reads and do not expand a scope.
 
 At work start, keep the issue open and post or update one concise work claim naming the implementer
-and the branch. Reuse an existing claim, after checking it is still live. An assignee alone does not
-prove anyone is working. Keep estimates in the plan; GitHub has no native estimate. Use existing
-labels where they fit; do not invent workflow labels or custom fields.
+and the branch. Set its board Status too. Reuse an existing claim, after checking it is still live.
+An assignee alone does not prove anyone is working. Keep estimates in the plan; GitHub has no native
+estimate. Use existing labels where they fit; do not invent workflow labels or custom fields.
 
 ## PR links
 

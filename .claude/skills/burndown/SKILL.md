@@ -15,6 +15,7 @@ go through [the GitHub adapter](references/github.md).
 |---|---|
 | `https://github.com/gcko/Cortado/issues/N`, `gcko/Cortado#N` or `#N` | One issue; with native sub-issues, the parent tree |
 | `https://github.com/gcko/Cortado/milestone/N` or a milestone name | The milestone |
+| `https://github.com/users/gcko/projects/N` (any view), a project board | The board's open issues, as an issue list |
 | Several issue references (`#12 #15`, one URL per line) | An issue list |
 | `https://github.com/gcko/Cortado/issues?q=...` or `--issues "<qualifiers>"` | An issue list, resolved from that search |
 
@@ -98,7 +99,8 @@ On stopping, report written tracker and git changes and every branch, worktree, 
 request, tmux session, process and subagent this run started, collect the
 [sidecar's report](references/sidecar.md#collect-it-orchestrator), then run the
 [cleanup pass](references/cleanup.md) on what it no longer needs. Between landings, report
-current-head check results, read-back issue states, receipts and live background work. Stop before
+current-head check results, read-back issue states, receipts, live background work, the time elapsed
+and the [time left](references/planning.md#2-plan-group-order-estimate-choose-models). Stop before
 an operation whose required capability is missing.
 
 ## Shared prerequisites and boundaries

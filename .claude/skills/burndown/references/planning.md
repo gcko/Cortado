@@ -50,8 +50,8 @@ Keep a full-adversarial issue out of a group that would inflate its review with 
 
 One exception overrides the tier rule: code that nothing calls yet groups with the issue that makes
 it reachable, whatever their tiers, and the group is reviewed at the higher tier. The 7-point cap
-still holds; above it they stay two layers, and the lower one waits unsubmitted for the review of
-the one above.
+still holds; above it they stay two layers, and the lower one stays a draft until the review of the
+one above.
 
 **Arrange.**
 
@@ -64,8 +64,18 @@ the one above.
   `visual-review-and-fix` defect class); then the longest estimate-weighted `blocked_by` path; then
   the smaller estimate.
 
-**Estimate.** Give wall clock and tokens at the recommended model settings. Review dominates here,
-since the local gate (the Pre-PR Checks) takes under a minute (47 seconds on 2026-11-22).
+**Estimate.** Give wall clock and tokens at the recommended model settings. Wall clock is the longer
+of two figures, not the sum of every group's time:
+
+- the longest chain of groups that must land in order
+- the total of all groups' walk, build, review, fix, gate and landing time, divided by the
+  [heavy-job cap](delivery.md#parallel-work)
+
+Take stage times from this run's finished groups, else from the receipts and pull request times of
+the last burndown, else mark the figure as a guess. Time the local gate (the Pre-PR Checks) once,
+before the first build, instead of assuming it. After each landing, recompute the time left from the measured
+times and give it in the report. The first recompute that differs from the approved estimate by half
+or more, in either direction, is reported with the reason; an overrun is also a stop rule.
 
 **Choose a model and effort for each stage.** The work is dispatched to subagents in three stages,
 each at its own model and effort, so a cheap stage is not paid for at the expensive one's price:

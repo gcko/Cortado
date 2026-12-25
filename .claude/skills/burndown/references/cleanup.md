@@ -37,6 +37,7 @@ already owns this, scoped to the ledger. Keep a stack's worktrees until the whol
   ledger pid with `kill -TERM`, then confirm with `kill -0` that it is gone. A `claude` process can
   take a few seconds to exit after its tmux session is killed, so check again by name
   (`pgrep -fl <pattern>`) before treating it as a survivor. Stop a monitor with its task stop.
+- **Survivors.** Run [stop a job](#stop-a-job) on each ledger worktree before removing it.
 - **Worktrees, then branches.** Remove each ledger worktree whose tracked tree is clean
   (`git worktree remove <path>`). Then delete its branch only when `gh pr view <branch> --json
   state` says `MERGED`: a squash merge leaves the branch's commits off `main`, so `git branch -d`
@@ -46,6 +47,22 @@ already owns this, scoped to the ledger. Keep a stack's worktrees until the whol
   under it.
 - **Then** `git worktree prune`, and `gh stack sync --prune` from a stack worktree before removing
   it.
+
+### Stop a job
+
+Ending a `codex`, `agy` or `perl alarm` process does not end the test loops it started: they run in
+their own process groups. After any stop or timeout, list what still has its working directory in
+the job's worktree (`<worktree>` is the absolute path, symlinks resolved):
+
+```bash
+lsof -w -d cwd -Fpn | awk -v w="<worktree>" '/^p/{p=substr($0,2)}
+  /^n/{d=substr($0,2); if (d==w || index(d,w"/")==1) print p}' |
+  while read -r p; do ps -o pid=,ppid=,etime=,command= -p "$p" | cut -c1-160; done
+```
+
+Run it from outside the worktree, or it lists your own shell. Read the list: leave this session's own
+`claude` process and any session the owner opened there. `kill -TERM` the rest, run it again, and
+`kill -KILL` only what a TERM did not stop. The job is stopped when the list has nothing of its left.
 
 ## 2. Census what else is left
 

@@ -63,7 +63,9 @@ planning reference says, naming the exact slugs and efforts, with the recommenda
   when stdin is an open pipe. Always end the command with `< /dev/null`.
 - **Bound every run.** macOS has no `timeout`: wrap each call in
   `perl -e 'alarm shift; exec @ARGV' <seconds> ...`, about twice the stage's usual time, and run it
-  in the background so its exit wakes the orchestrator.
+  in the background so its exit wakes the orchestrator. The alarm ends only the CLI, so after a
+  timeout [stop the job's leftovers](cleanup.md#stop-a-job) too. The
+  [heavy-job cap](delivery.md#parallel-work) counts delegated runs.
 - **Sandbox.** Cortado's suites need no network and no loopback port; they write only to `mktemp`
   directories. Start builders with `--sandbox workspace-write` and `-C <worktree>`. Fall back to
   `--sandbox danger-full-access` only if a suite fails on a sandbox denial, and then only inside the
@@ -82,9 +84,14 @@ planning reference says, naming the exact slugs and efforts, with the recommenda
 - **One prompt preamble, one task file per layer.** The preamble carries the repository rules a
   builder needs: read `AGENTS.md`; write the deep dive to a named analysis file first; failing test
   first; render in a sandbox `CLAUDE_CONFIG_DIR`, never the real `~/.claude`; run the Pre-PR Checks
-  from `AGENTS.md`; commit, but no push, no pull request, no rebase; never touch `VERSION`; the
+  from `AGENTS.md`; leave every change uncommitted in the worktree, new files included, and list them
+  in the hand-back; no push, no pull request, no rebase; never touch `VERSION`; the
   contention list from **AGENTS.md, "Parallel Work"**. The task file carries the issue text and the
   layer's contract notes. Namespace every scratch file per layer.
+- **The orchestrator commits.** `workspace-write` blocks the git directory of a linked worktree, so a
+  builder's `git commit` fails there. On hand-back, compare `git status` with the listed files, commit
+  with the task's message, then [open the draft](delivery.md#4-build-a-layer). Commit a fix round the
+  same way and push it to the draft.
 - **Reviewers get detached checkouts.** Create one detached worktree per lens at the reviewed head,
   forbid tracked edits, and give each a probe directory outside the repository for its scripts. A
   lens must reproduce before it reports, with a render or a test, and mutation-test the new guards.
@@ -97,9 +104,9 @@ planning reference says, naming the exact slugs and efforts, with the recommenda
 
 ## Keep the wall clock down
 
-- **Build the next layer as soon as the lower layer hands back.** Stack the new worktree on the lower
-  builder's commit, and restack it when the fix rounds land. Tell the upper builder which config keys
-  and output formats are frozen.
+- **Build the next layer as soon as the lower layer hands back.** Stack the new worktree on the commit
+  you made from the lower hand-back, and restack it when the fix rounds land. Tell the upper builder
+  which config keys and output formats are frozen.
 - **Review a stacked layer on its own diff** (`git diff <lower head>..HEAD`) while the lower layer is
   in its fix round.
 - **Run fix rounds in parallel across layers** when they touch disjoint files. Tell each builder what
