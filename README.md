@@ -204,3 +204,5 @@ Cortado includes code from Barista, which is MIT-licensed. The upstream copyrigh
 *Cortado v2.2.0 - Because your Claude Code deserves a great statusline.*
 
 </div>
+
+<!-- probe -->
