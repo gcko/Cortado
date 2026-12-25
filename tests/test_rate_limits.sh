@@ -250,8 +250,20 @@ printf '5,1,2,%s,%s\n6,3,4,%s,%s' "$FIVE" "$SEVEN" "$FIVE" "$SEVEN" > "$WINDOW_D
 check_windows "a last row without a newline counts" "$WINDOW_DIR/open"
 window_rows 1500 '\n' > "$WINDOW_DIR/large"
 check_windows "a history over 50 KB is read whole" "$WINDOW_DIR/large"
-printf '%s\n' "$FIVE" "-n $SEVEN" > "$WINDOW_DIR/nocomma"
-check_windows "rows without commas are returned whole" "$WINDOW_DIR/nocomma"
+# A row holding a reset is taken only if its time is digits and its window's
+# reading a number: the rest of it reaches arithmetic.
+printf '%s\n' "$FIVE" "-n $SEVEN" "soon,1,2,$FIVE,$SEVEN" "6,1x,2y,$FIVE,$SEVEN" "7,x,y,$FIVE,$SEVEN" "8,3,4,$FIVE,$SEVEN" \
+    "9,,y,$FIVE,$SEVEN" > "$WINDOW_DIR/bad"
+window_5h_first='' window_5h_last='' window_7d_first='' window_7d_last=''
+_read_usage_windows "$WINDOW_DIR/bad" "$FIVE" "$SEVEN"
+assert_eq "bad rows are taken by neither window" \
+    "[8,3,4,$FIVE,$SEVEN][8,3,4,$FIVE,$SEVEN][8,3,4,$FIVE,$SEVEN][8,3,4,$FIVE,$SEVEN]" \
+    "[$window_5h_first][$window_5h_last][$window_7d_first][$window_7d_last]"
+printf '%s\n' "7,1,x,$FIVE,$SEVEN" "8,x,2,$FIVE,$SEVEN" > "$WINDOW_DIR/oneside"
+window_5h_first='' window_5h_last='' window_7d_first='' window_7d_last=''
+_read_usage_windows "$WINDOW_DIR/oneside" "$FIVE" "$SEVEN"
+assert_eq "each window judges only its own reading" \
+    "[7,1,x,$FIVE,$SEVEN][8,x,2,$FIVE,$SEVEN]" "[$window_5h_first][$window_7d_first]"
 
 # cut's field rules: a line with no delimiter is every field.
 for line in 'a,b,c,d' 'a,b' 'a,,c' 'plain' '' ',' $'1,2,3\r' '08,09,010'; do

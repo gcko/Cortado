@@ -397,18 +397,23 @@ _rate_reset_epoch_reply() {
 # holding its reset time, at most the last 10 (5-hour) or 50 (7-day), and sets
 # the caller's window_5h_first/_last or window_7d_first/_last to the ends of
 # that run. An empty reset is not looked for.
+# The time and the window's reading reach arithmetic, so a row is taken only if
+# the first is digits and the second a number as jq spells one; any other row is
+# skipped.
 # Usage: _read_usage_windows <file> <5h reset> <7d reset>
 _read_usage_windows() {
     local file="$1" reset_5h="$2" reset_7d="$3" line
     local count_5h=0 count_7d=0 LC_ALL=C
     local -a rows_5h rows_7d
+    local number='([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+-]?[0-9]+)?'
+    local good_5h="^[0-9]{1,18},$number(,|$)" good_7d="^[0-9]{1,18},[^,]*,$number(,|$)"
     [ -r "$file" ] || return 0
     while IFS= read -r line || [ -n "$line" ]; do
-        if [ -n "$reset_5h" ] && [[ "$line" == *"$reset_5h"* ]]; then
+        if [ -n "$reset_5h" ] && [[ "$line" == *"$reset_5h"* && "$line" =~ $good_5h ]]; then
             rows_5h[count_5h % 10]=$line
             count_5h=$((count_5h + 1))
         fi
-        if [ -n "$reset_7d" ] && [[ "$line" == *"$reset_7d"* ]]; then
+        if [ -n "$reset_7d" ] && [[ "$line" == *"$reset_7d"* && "$line" =~ $good_7d ]]; then
             rows_7d[count_7d % 50]=$line
             count_7d=$((count_7d + 1))
         fi
@@ -637,7 +642,7 @@ module_rate_limits() {
                 _history_field_reply "$window_5h_first" 1; first_ts=$REPLY
                 _history_field_reply "$window_5h_first" 2; first_util=$REPLY
                 _history_field_reply "$window_5h_last" 2; last_util=$REPLY
-                local elapsed=$((now - first_ts))
+                local elapsed=$((now - 10#$first_ts))
 
                 if [ "$elapsed" -gt 60 ] &&
                     _project_usage_reply "$five_hour" "$first_util" "$last_util" "$elapsed" "$five_hour_remaining"; then
@@ -666,7 +671,7 @@ module_rate_limits() {
                 _history_field_reply "$window_7d_first" 1; first_ts=$REPLY
                 _history_field_reply "$window_7d_first" 3; first_util=$REPLY
                 _history_field_reply "$window_7d_last" 3; last_util=$REPLY
-                local elapsed=$((now - first_ts))
+                local elapsed=$((now - 10#$first_ts))
                 local min_elapsed=$((12 * 3600))
 
                 if [ "$elapsed" -gt "$min_elapsed" ] &&

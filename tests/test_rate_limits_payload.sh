@@ -551,5 +551,81 @@ assert_eq "an unavailable clock does not add an API history row" '' \
     "$(cat "$sb/.usage_history" 2>/dev/null)"
 unset CORTADO_CONF_ALLOW_BASH
 
+echo ""
+echo "=== a history row is data: a bad one is skipped (#121) ==="
+
+# The rows a window takes hold its reset time. Each window has two good rows of
+# its own here, and one bad row beside them must change nothing.
+sb=$(sandbox history-seed)
+render "$sb" "$WITH_LIMITS" >/dev/null
+IFS=, read -r _ _ _ R5 R7 < "$sb/.usage_history"
+MARK="$TEST_BASE/ran-from-history"
+EVIL="a[\$(touch $MARK)]"
+GOOD_FIRST_5H="$((NOW - 3600)),10,10,$R5,x" GOOD_LAST_5H="$((NOW - 10)),65,32,$R5,x"
+GOOD_FIRST_7D="$((NOW - 50000)),10,10,x,$R7" GOOD_LAST_7D="$((NOW - 10)),65,32,x,$R7"
+
+# history_render <name> <row>... - the line, without the countdowns, for a
+# history of exactly these rows.
+history_render() {
+    local name="$1" sb
+    shift
+    sb=$(sandbox "history-$name")
+    printf '%s\n' 'DEBUG_MODE="true"' >> "$sb/cortado.conf"
+    printf '%s\n' "$@" > "$sb/.usage_history"
+    # A stamp of this moment keeps the render from adding its own row.
+    date +%s > "$sb/cortado-cache/rate_limits_payload_recorded"
+    render "$sb" "$WITH_LIMITS" | sed 's/ *([^)]*)//g'
+}
+
+clean=$(history_render clean "$GOOD_FIRST_5H" "$GOOD_LAST_5H" "$GOOD_FIRST_7D" "$GOOD_LAST_7D")
+assert_contains "two good rows project the five-hour window" "5h:65% [CRIT]" "$clean"
+assert_contains "two good rows project the seven-day window" "7d:32% [CRIT]" "$clean"
+
+# bad_row <name> <position: first|last> <window: 5h|7d> <row>
+bad_row() {
+    local name="$1" position="$2" window="$3" row="$4" out
+    local -a rows=("$GOOD_FIRST_5H" "$GOOD_LAST_5H" "$GOOD_FIRST_7D" "$GOOD_LAST_7D")
+    case "$position:$window" in
+        first:5h) rows=("$row" "${rows[@]}") ;;
+        first:7d) rows=("${rows[0]}" "${rows[1]}" "$row" "${rows[2]}" "${rows[3]}") ;;
+        last:5h) rows=("${rows[0]}" "${rows[1]}" "$row" "${rows[2]}" "${rows[3]}") ;;
+        last:7d) rows=("${rows[@]}" "$row") ;;
+    esac
+    out=$(history_render "$name" "${rows[@]}")
+    assert_eq "$window, $name: the line is that of the good rows" "$clean" "$out"
+    assert_not_contains "$window, $name: the module reports no error" "rate-limits: " \
+        "$(cat "$TEST_BASE/history-$name/cortado.log" 2>/dev/null)"
+    if [ -e "$MARK" ]; then
+        fail "$window, $name: nothing in the row ran"
+        rm -f "$MARK"
+    else
+        pass "$window, $name: nothing in the row ran"
+    fi
+}
+
+bad_row ts-command-5h first 5h "$EVIL,10,10,$R5,x"
+bad_row ts-command-7d first 7d "$EVIL,10,10,x,$R7"
+bad_row first-reading-command-5h first 5h "$((NOW - 100)),$EVIL,10,$R5,x"
+bad_row first-reading-command-7d first 7d "$((NOW - 100)),10,$EVIL,x,$R7"
+bad_row last-reading-command-5h last 5h "$((NOW - 5)),$EVIL,32,$R5,x"
+bad_row last-reading-command-7d last 7d "$((NOW - 5)),65,$EVIL,x,$R7"
+bad_row first-reading-word-5h first 5h "$((NOW - 100)),n/a,10,$R5,x"
+bad_row last-reading-word-7d last 7d "$((NOW - 5)),65,,x,$R7"
+bad_row ts-fraction-5h first 5h "$((NOW - 100)).5,10,10,$R5,x"
+bad_row ts-empty-7d first 7d ",10,10,x,$R7"
+bad_row no-comma-5h first 5h "$R5"
+bad_row no-comma-7d last 7d "$R7"
+
+# A leading zero is still the same decimal time, never octal.
+out=$(history_render zero "0$((NOW - 3600)),10,10,$R5,x" "$GOOD_LAST_5H" \
+    "000$((NOW - 50000)),10,10,x,$R7" "$GOOD_LAST_7D")
+assert_eq "a zero-prefixed time reads as decimal" "$clean" "$out"
+assert_not_contains "a zero-prefixed time is no error" "rate-limits: " \
+    "$(cat "$TEST_BASE/history-zero/cortado.log" 2>/dev/null)"
+# The writer records a reading as jq spelled it.
+out=$(history_render spelled "$((NOW - 3600)),1e1,10,$R5,x" "$GOOD_LAST_5H" \
+    "$((NOW - 50000)),10,10.0,x,$R7" "$GOOD_LAST_7D")
+assert_eq "a reading with an exponent or a fraction still counts" "$clean" "$out"
+
 echo "Results: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
