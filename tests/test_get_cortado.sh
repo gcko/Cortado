@@ -43,9 +43,10 @@ sums_for() {
     printf '%s  %s\n' "$(digest "$REPO_ROOT/get-cortado.sh" 2>/dev/null || printf '%064d' 0)" get-cortado.sh
 }
 
-# The good release: the real tree at HEAD, packaged the way cortado-release packages it.
-git -C "$REPO_ROOT" archive --format=zip --prefix="Cortado-$VERSION_TEXT/" -o "$fixture/good.zip" HEAD || exit 1
-sums_for "$fixture/good.zip" > "$fixture/good.sums" || exit 1
+# The good release: the real tree at HEAD, built by the script the release workflow runs.
+(cd "$REPO_ROOT" && /bin/bash .github/scripts/release.sh build HEAD "Cortado-$VERSION_TEXT" "$TEST_BASE/release") || exit 1
+cp "$TEST_BASE/release/$ARCHIVE" "$fixture/good.zip" || exit 1
+cp "$TEST_BASE/release/SHA256SUMS" "$fixture/good.sums" || exit 1
 
 # Variants come from a scratch repository holding the same tree.
 git -C "$REPO_ROOT" archive HEAD | tar -x -C "$package" || exit 1
