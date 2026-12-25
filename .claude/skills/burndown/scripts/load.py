@@ -240,11 +240,14 @@ def admit(run, args, start):
                     "kind": args.kind, "weight": need, "cwd": args.cwd, "state": "running",
                     "minutes": args.minutes, "started": time.time(), **start()
                 }
+                print(f"load: {args.name} has its slot", file=sys.stderr, flush=True)
                 return jobs[args.name]
+        queued = args.wait and waitable
         if reasons != told:
-            print(f"load: {args.name} not started: {'; '.join(reasons)}", file=sys.stderr, flush=True)
+            verb = "waiting" if queued else "refused"
+            print(f"load: {args.name} {verb}: {'; '.join(reasons)}", file=sys.stderr, flush=True)
             told = reasons
-        if not (args.wait and waitable):
+        if not queued:
             return None
         time.sleep(args.poll)
 
@@ -366,7 +369,7 @@ def cmd_status(run, args):
         age = (time.time() - job["started"]) / 60
         print(f"{name} {state} {job['kind']} {age:.0f} of {job['minutes']:g} min")
     last = run.sample()
-    print("machine: " + (json.dumps(last) if last else "no recent sample; start the watcher"))
+    print("machine: " + (json.dumps(last) if last else "no recent sample; the watcher is not running"))
     return 0
 
 

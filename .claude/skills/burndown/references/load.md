@@ -3,8 +3,8 @@
 Read this once the plan is approved, before the first dispatch, under `--delegate` or not.
 `scripts/load.py` keeps the run inside what the machine can carry: it admits jobs, watches memory,
 swap and load, pauses and resumes jobs, and runs one test suite at a time. Below, `$L` is
-`python3 <repo>/.claude/skills/burndown/scripts/load.py`, and `BURNDOWN_RUN_DIR` is exported as
-`<scratchpad>/load`.
+`python3 <repo>/.claude/skills/burndown/scripts/load.py`, and `BURNDOWN_RUN_DIR` is
+`<scratchpad>/load`, exported in every shell call that uses it.
 
 ## Start and follow
 
@@ -18,7 +18,7 @@ watcher is not running, `start` it first. The watcher stops itself after two hou
 
 | Event | What to do |
 |---|---|
-| `paused`, `resumed` | Nothing. Memory fell under 20%, so the newest job is paused, not lost; it resumes at 30%. Paused time counts toward its cap |
+| `paused`, `resumed` | Nothing. Memory fell under 20%, so the newest job is paused, not lost, and another every two minutes while it stays there; all resume at 30%. Paused time counts toward its cap |
 | `hang` | 20 minutes of silence on an idle CPU. Read its log and probe directory before stopping it: a lens may write only at the end |
 | `overrun` | Past half its cap, the usual time. Look at the log; let it run if it is progressing |
 | `lost` | The job ended without its wrapper. Read its log, then treat it as failed |
@@ -34,7 +34,7 @@ indexer or a browser can cause it while memory is free.
 A command (Codex, AGY) runs through `run`, as a background task so its exit wakes you. `--minutes` is
 the cap: twice the stage's usual time. At the cap, everything the job started is ended and it exits
 124. `--wait` queues it until a slot and the machine are free; without it, a refusal exits 75 with
-the reasons.
+the reasons. The queue has no order: whichever waiting job checks first after a slot frees takes it.
 
 ```bash
 $L run --wait --name bd-28-build --kind build --minutes 80 --cwd <worktree> --log <log> -- <command>
@@ -70,4 +70,5 @@ the Codex sandbox when the run directory is under `/private/tmp`.
 
 `$L stop --name <job>` ends a job and everything it started, paused or not. Commit or save the diff of
 a stopped build before resetting its worktree. At closeout, `$L stop --all`, then `$L unwatch`. `$L
-status` lists what is live.
+status` lists what is live or held, not what is waiting; a waiting job is ended by stopping its
+background task.

@@ -70,9 +70,10 @@ machine 80 100 5
 load hold --name a --kind build --minutes 40 >/dev/null 2>&1
 assert_eq 'a live name is not reused' 75 "$?"
 load run --wait --poll 0.2 --name queued --kind build --minutes 1 --log "$WORK/queued.log" \
-    -- /bin/echo ran >/dev/null 2>&1 &
+    -- /bin/echo ran >/dev/null 2>"$WORK/queued.err" &
 queued=$!
 sleep 1
+assert_contains 'a waiting job says so' 'queued waiting: slots' "$(cat "$WORK/queued.err")"
 assert_eq 'a waiting job has not started' '' "$(cat "$WORK/queued.log" 2>/dev/null)"
 load release --name a >/dev/null
 wait "$queued"
@@ -122,6 +123,7 @@ assert_eq 'once' 1 "$(grep -c '"event": "hang"' "$RUN/events.jsonl")"
 load stop --name quiet >/dev/null; wait "$quiet"
 
 echo '== suite lock'
+# shellcheck disable=SC2016 # Expanded by the suite's own shell.
 show='printf "%s\n" "$CORTADO_TEST_JOBS"'
 assert_eq 'a suite alone gets most of the cores' 8 "$(load suite -- /bin/bash -c "$show" 2>/dev/null)"
 load hold --name other --kind build --minutes 40 >/dev/null
