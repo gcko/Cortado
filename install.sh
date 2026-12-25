@@ -1951,9 +1951,9 @@ backup_existing_statusline() {
 }
 
 # restore_from_backup <kind>: put back the files and the statusLine the backup
-# holds. <kind> is what the current statusLine is (statusline_current_kind);
-# one that is not Cortado's stays. Fails when the saved statusLine was not put
-# back, so the caller keeps the backup.
+# holds, over a current statusLine of that kind (statusline_kind) that is not
+# someone else's. Fails when the saved statusLine was not put back, so the
+# caller keeps the backup.
 restore_from_backup() {
     if [ ! -f "$BACKUP_MANIFEST" ]; then
         print_error "No backup manifest found at $BACKUP_MANIFEST"
@@ -1962,10 +1962,8 @@ restore_from_backup() {
     fi
 
     local current_kind="$1" manifest
-    if [ "$current_kind" != other ]; then
-        print_info "Restoring previous statusline from backup..."
-        echo ""
-    fi
+    print_info "Restoring previous statusline from backup..."
+    echo ""
 
     manifest=$(cat "$BACKUP_MANIFEST") || {
         print_error "Could not read backup manifest"
@@ -2011,11 +2009,11 @@ restore_saved_statusline() {
         return 1
     fi
     if [ "$2" = "null" ]; then
-        remove_cortado_statusline "Removed statusLine from settings.json (none existed before)"
+        remove_cortado_statusline "$1" "Removed statusLine from settings.json (none existed before)"
         return 0
     fi
-    if [ "$1" = other ]; then
-        print_warning "Kept your current statusLine: it does not run Cortado directly"
+    if [ "$1" != none ] && [ "$1" != cortado ]; then
+        print_warning "Could not restore statusLine config: settings.json could not be read"
     elif [ ! -f "$SETTINGS_FILE" ]; then
         print_warning "Could not restore statusLine config: there is no settings.json"
     elif statusline_settings_restore "$CLAUDE_DIR" "$2" >/dev/null; then
@@ -2024,42 +2022,56 @@ restore_saved_statusline() {
     else
         print_warning "Could not restore statusLine config"
     fi
-    print_info "$(statusline_saved_note "$BACKUP_MANIFEST")"
+    if statusline_saved_note "$BACKUP_MANIFEST"; then
+        print_info "$REPLY"
+    fi
     return 1
 }
 
 # =============================================================================
 # UNINSTALL
 # =============================================================================
-# Remove statusLine from settings.json only when it runs a cortado.sh; leave
-# any other statusLine (set since Cortado was installed) and say so.
+# remove_cortado_statusline <kind> <message>
+# Remove statusLine from settings.json when it is Cortado's and nothing more,
+# and print <message>. Leave any other and say so.
 remove_cortado_statusline() {
-    [ -f "$SETTINGS_FILE" ] || return 0
-    jq -e 'has("statusLine")' "$SETTINGS_FILE" >/dev/null 2>&1 || return 0
-    if ! statusline_runs_cortado "$SETTINGS_FILE"; then
-        print_warning "Left statusLine in settings.json as it is: it does not run Cortado"
-        return 0
-    fi
+    case "$1" in
+        none) return 0 ;;
+        cortado) ;;
+        *)
+            keep_statusline "$1"
+            return 0
+            ;;
+    esac
     if statusline_settings_remove "$CLAUDE_DIR" >/dev/null; then
-        print_success "$1"
+        print_success "$2"
     else
         print_warning "Could not remove statusLine from settings.json"
     fi
 }
 
-# The choices when there is a backup, saying what each does to the statusLine
-# settings.json has now.
+# keep_statusline <kind>: say why the current statusLine stays and where the
+# earlier one is saved. Fails when the backup holds no earlier one.
+keep_statusline() {
+    statusline_keep_reason "$1"
+    print_warning "Left statusLine in settings.json as it is: $REPLY"
+    statusline_saved_note "$BACKUP_MANIFEST" || return 1
+    print_info "$REPLY"
+}
+
+# show_uninstall_options <kind>: the choices when there is a backup, saying
+# what each does to a current statusLine of that kind.
 show_uninstall_options() {
     local restore="Restore previous statusline from backup"
     local remove="Just remove current statusline (no restore)"
-    statusline_current_kind "$SETTINGS_FILE"
-    if [ "$REPLY" = other ]; then
-        echo "Your current statusline does not run Cortado directly, so a restore keeps it."
-        echo ""
-        restore="Remove Cortado and restore backed-up files, but keep your current statusline"
-        statusline_runs_cortado "$SETTINGS_FILE" ||
+    case "$1" in
+        other|mixed)
+            statusline_keep_reason "$1"
+            printf 'Your current statusline will be kept: %s.\n\n' "$REPLY"
+            restore="Remove Cortado and keep your current statusline (nothing is restored over it)"
             remove="Just remove Cortado and keep your current statusline (no restore)"
-    fi
+            ;;
+    esac
     echo "Options:"
     echo "  1) $restore"
     echo "  2) $remove"
@@ -2067,19 +2079,49 @@ show_uninstall_options() {
     echo ""
 }
 
+# Option 1 beside a statusLine that stays (<kind>). The backed-up files are an
+# older Cortado, or this one after a reinstall, and nothing would run them, so
+# they are not put back. The backup may go only when it holds no earlier line.
+uninstall_beside_statusline() {
+    local kept=true
+    keep_statusline "$1" || kept=false
+    if jq -e '.files | length > 0' "$BACKUP_MANIFEST" >/dev/null 2>&1; then
+        print_info "The backed-up Cortado files were not put back. They are in $BACKUP_DIR"
+    fi
+    [ "$kept" = true ] || offer_backup_removal
+}
+
+offer_backup_removal() {
+    local remove_backup
+    echo ""
+    read -rp "Remove backup files? [y/N]: " remove_backup
+    if [ "$remove_backup" = "y" ] || [ "$remove_backup" = "Y" ]; then
+        rm -rf "$BACKUP_DIR" && print_success "Removed backup directory"
+    fi
+}
+
 do_uninstall() {
     show_banner
     print_header "Uninstalling Cortado..."
     echo ""
 
+    # What happens to the current statusLine is decided here, once, before the
+    # cortado command it may name is removed.
+    local kind
+    statusline_kind "$SETTINGS_FILE"
+    kind="$REPLY"
+
     if [ -f "$BACKUP_MANIFEST" ]; then
         echo -e "${YELLOW}A backup of your previous statusline was found.${NC}"
         echo ""
-        show_uninstall_options
+        show_uninstall_options "$kind"
         read -rp "Choose an option [1-3]: " choice
-        # Read again after the wait, and before the cortado command is removed.
-        statusline_current_kind "$SETTINGS_FILE"
-        local current_kind="$REPLY"
+        # The line may have changed during the wait. That can only turn the
+        # decision into keeping it: a line the menu said stays, stays.
+        case "$kind" in
+            other|mixed) ;;
+            *) statusline_kind "$SETTINGS_FILE"; kind="$REPLY" ;;
+        esac
 
         case $choice in
             1)
@@ -2087,21 +2129,18 @@ do_uninstall() {
                 [ -d "$CORTADO_DIR" ] && rm -rf "$CORTADO_DIR" && print_success "Removed Cortado directory"
                 [ -f "$CLAUDE_DIR/cortado.sh" ] && rm "$CLAUDE_DIR/cortado.sh" && print_success "Removed cortado.sh"
 
-                # A backup that still holds a statusLine not put back is kept.
-                if restore_from_backup "$current_kind"; then
-                    echo ""
-                    read -rp "Remove backup files? [y/N]: " remove_backup
-                    if [ "$remove_backup" = "y" ] || [ "$remove_backup" = "Y" ]; then
-                        rm -rf "$BACKUP_DIR" && print_success "Removed backup directory"
-                    fi
-                fi
+                case "$kind" in
+                    other|mixed) uninstall_beside_statusline "$kind" ;;
+                    # A backup that still holds a statusLine not put back is kept.
+                    *) if restore_from_backup "$kind"; then offer_backup_removal; fi ;;
+                esac
                 ;;
             2)
                 remove_cortado_command
                 [ -d "$CORTADO_DIR" ] && rm -rf "$CORTADO_DIR" && print_success "Removed Cortado directory"
                 [ -f "$CLAUDE_DIR/cortado.sh" ] && rm "$CLAUDE_DIR/cortado.sh" && print_success "Removed cortado.sh"
 
-                remove_cortado_statusline "Removed statusLine from settings.json"
+                remove_cortado_statusline "$kind" "Removed statusLine from settings.json"
                 ;;
             *)
                 print_info "Uninstall cancelled"
@@ -2113,7 +2152,7 @@ do_uninstall() {
         [ -d "$CORTADO_DIR" ] && rm -rf "$CORTADO_DIR" && print_success "Removed Cortado directory"
         [ -f "$CLAUDE_DIR/cortado.sh" ] && rm "$CLAUDE_DIR/cortado.sh" && print_success "Removed cortado.sh"
 
-        remove_cortado_statusline "Removed statusLine from settings.json"
+        remove_cortado_statusline "$kind" "Removed statusLine from settings.json"
     fi
 
     echo ""
