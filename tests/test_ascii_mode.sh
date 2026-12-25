@@ -141,11 +141,41 @@ NOICONS='USE_ICONS="false"'
 DOTS=$'USE_ICONS="false"\nSTATUS_STYLE="dots"'
 MODES=("$MONO" "$NOICONS")
 
-# state <module> <description> <expected text> [stub-state] [payload-json]
-# [config line]...  SEED runs on each new config dir. A probe module reads "--"
+# Renders are independent, each in its own config dir, so they run side by side;
+# settle checks them afterwards, in the order they were asked for.
+JOBS=$(getconf _NPROCESSORS_ONLN 2>/dev/null) || JOBS=2
+[ "$JOBS" -le 8 ] 2>/dev/null || JOBS=8
+mkdir "$TEST_BASE/results" || exit 1
+NAMES=()
+EXPECTS=()
+
+throttle() {
+    while [ "$(jobs -pr | wc -l)" -ge "$JOBS" ]; do sleep 0.02; done
+}
+
+# run_state <result-file> <module> <expected text> <stub-state> <payload>
+# <config lines...>  SEED runs on the new config dir. A probe module reads "--"
 # until its refresh lands, so those renders repeat while it still does.
+run_state() {
+    local result="$1" module="$2" expect="${3#=}" sb out tries=1
+    shift 3
+    sb=$(new_sandbox) || exit 1
+    [ -z "${SEED:-}" ] || $SEED "$sb"
+    case "$module" in cpu|load|brightness|processes|docker|node|weather|network) tries=60 ;; esac
+    while :; do
+        out=$(render "$sb" "$@")
+        tries=$((tries - 1))
+        case "$out" in *"$expect"*) break ;; *--*) ;; *) break ;; esac
+        [ "$tries" -gt 0 ] || break
+        sleep 0.1
+    done
+    printf '%s' "$out" > "$result"
+}
+
+# state <module> <description> <expected text> [stub-state] [payload-json]
+# [config line]...  An expected text that starts with "=" is the whole line.
 state() {
-    local module="$1" name="$2" expect="$3" stub="$4" extra="${5:-}" mode label sb input out tries flag
+    local module="$1" name="$2" expect="$3" stub="$4" extra="${5:-}" mode label input flag
     shift 4
     [ "$#" -eq 0 ] || shift
     COVERED="$COVERED$module "
@@ -157,20 +187,25 @@ state() {
             "$NOICONS") label=USE_ICONS=false ;;
             *) label='USE_ICONS=false, dots' ;;
         esac
-        sb=$(new_sandbox) || exit 1
-        [ -z "${SEED:-}" ] || $SEED "$sb"
-        tries=1
-        case "$module" in cpu|load|brightness|processes|docker|node|weather|network) tries=30 ;; esac
-        while :; do
-            out=$(render "$sb" "$stub" "$input" "MODULE_ORDER=\"$module\"" "$flag=\"true\"" \
-                "$mode" 'LAYOUT_MODE="none"' 'GIT_CACHE_TTL="0"' "$@")
-            tries=$((tries - 1))
-            case "$out" in *"$expect"*) break ;; *--*) ;; *) break ;; esac
-            [ "$tries" -gt 0 ] || break
-            sleep 0.1
-        done
-        assert_contains "$module, $name ($label) is reached" "$expect" "$out"
-        assert_ascii "$module, $name ($label)" "$out"
+        NAMES+=("$module, $name ($label)")
+        EXPECTS+=("$expect")
+        throttle
+        run_state "$TEST_BASE/results/${#NAMES[@]}" "$module" "$expect" "$stub" "$input" \
+            "MODULE_ORDER=\"$module\"" "$flag=\"true\"" "$mode" 'LAYOUT_MODE="none"' 'GIT_CACHE_TTL="0"' "$@" &
+    done
+}
+
+settle() {
+    local i=0 out
+    wait
+    while [ "$i" -lt "${#NAMES[@]}" ]; do
+        out=$(cat "$TEST_BASE/results/$((i + 1))" 2>/dev/null)
+        case "${EXPECTS[$i]}" in
+            =*) assert_eq "${NAMES[$i]} is reached" "${EXPECTS[$i]#=}" "$out" ;;
+            *) assert_contains "${NAMES[$i]} is reached" "${EXPECTS[$i]}" "$out" ;;
+        esac
+        assert_ascii "${NAMES[$i]}" "$out"
+        i=$((i + 1))
     done
 }
 
@@ -241,12 +276,96 @@ seed_cached_cooldown() {
 SEED=seed_cached_cooldown state rate-limits 'cached reading in cooldown' '5h:42%~10m [OK] 7d:10%~10m [OK] WAIT' ''
 SEED=
 
+# Reset times and projections need a clock: each offset below leaves most of a
+# minute before the text it expects changes.
+NOW=$(date +%s)
+R5=$((NOW + 9055)) R7=$((NOW + 273700))
+# limits <5h %> <7d %> <5h reset> <7d reset>
+limits() {
+    printf '{"rate_limits":{"five_hour":{"used_percentage":%s,"resets_at":%s},"seven_day":{"used_percentage":%s,"resets_at":%s}}}' \
+        "$1" "$3" "$2" "$4"
+}
+state rate-limits 'reset times' '=5h:10% [OK] (2h 30m) 7d:20% [OK] (3d 4h)' '' "$(limits 10 20 "$R5" "$R7")"
+state rate-limits 'resets within hours' '=5h:10% [OK] (30m) 7d:20% [OK] (2h 0m)' '' \
+    "$(limits 10 20 $((NOW + 1855)) $((NOW + 7255)))"
+state rate-limits 'reset times turned off' '=5h:10% [OK] 7d:20% [OK]' '' "$(limits 10 20 "$R5" "$R7")" \
+    'RATE_SHOW_TIME_REMAINING="false"'
+state rate-limits 'compact module' '=5h:10% [OK] 7d:20% [OK]' '' "$(limits 10 20 "$R5" "$R7")" 'RATE_COMPACT="true"'
+state rate-limits 'compact line' '=5h:10%[OK] 7d:20%[OK]' '' "$(limits 10 20 "$R5" "$R7")" 'DISPLAY_MODE="compact"'
+state rate-limits 'five-hour window over' '=5h:-- 7d:20% [OK] (3d 4h)' '' "$(limits 10 20 $((NOW - 10)) "$R7")"
+state rate-limits 'seven-day window over' '=5h:10% [OK] (2h 30m) 7d:--' '' "$(limits 10 20 "$R5" $((NOW - 10)))"
+state rate-limits 'five-hour window alone' '=5h:10% [OK]' '' "$(rates 10 20)" 'RATE_SHOW_7D="false"'
+state rate-limits 'seven-day window alone' '=7d:20% [OK]' '' "$(rates 10 20)" 'RATE_SHOW_5H="false"'
+# seed_history: the window's first reading, HIST_AGO seconds ago. The render
+# adds the second one and projects from the two.
+seed_history() {
+    printf '%s,%s,%s,%s,%s\n' "$((NOW - HIST_AGO))" "$HIST_5H" "$HIST_7D" \
+        "$(jq -rn --argjson t "$R5" '$t | todate')" "$(jq -rn --argjson t "$R7" '$t | todate')" \
+        > "$1/.usage_history" && chmod 600 "$1/.usage_history" || exit 1
+}
+projection=$(limits 60 40 "$R5" "$R7")
+SEED=seed_history
+HIST_AGO=3600 HIST_5H=50 HIST_7D=40 state rate-limits 'five-hour projection, warning' \
+    '=5h:60% [MED] [WARN] (2h 30m) 7d:40% [OK] (3d 4h)' '' "$projection"
+HIST_AGO=3600 HIST_5H=30 HIST_7D=40 state rate-limits 'five-hour projection, critical' \
+    '=5h:60% [MED] [CRIT] (2h 30m) 7d:40% [OK] (3d 4h)' '' "$projection"
+HIST_AGO=50000 HIST_5H=60 HIST_7D=30 state rate-limits 'seven-day projection, warning' \
+    '=5h:60% [MED] (2h 30m) 7d:40% [OK] [WARN] (3d 4h)' '' "$projection"
+HIST_AGO=50000 HIST_5H=60 HIST_7D=10 state rate-limits 'seven-day projection, critical' \
+    '=5h:60% [MED] (2h 30m) 7d:40% [OK] [CRIT] (3d 4h)' '' "$projection"
+HIST_AGO=3600 HIST_5H=30 HIST_7D=40 state rate-limits 'projection turned off' \
+    '=5h:60% [MED] (2h 30m) 7d:40% [OK] (3d 4h)' '' "$projection" 'RATE_SHOW_PROJECTION="false"'
+MODES=("$DOTS")
+HIST_AGO=3600 HIST_5H=30 HIST_7D=40 state rate-limits 'projection with dots' \
+    '=5h:60% [MED] [CRIT] (2h 30m) 7d:40% [OK] (3d 4h)' '' "$projection"
+MODES=("$MONO" "$NOICONS")
+SEED=
+
+# Gateway spend with only some of its readings.
+spend() { printf '{"rate_limits":{"spend_limit":%s}}' "$1"; }
+# shellcheck disable=SC2016 # the dollar amounts are literal text
+state rate-limits 'spend amounts without a percentage' '=5h:-- 7d:-- spend:$1.00/$10.00' '' \
+    "$(spend '{"used_usd":1,"limit_usd":10}')"
+state rate-limits 'spend percentage alone' '=5h:-- 7d:-- spend:90% [HIGH]' '' "$(spend '{"used_percentage":90}')"
+state rate-limits 'spend against a limit under a cent' '=5h:-- 7d:-- spend:50% [MED]' '' \
+    "$(spend '{"used_percentage":50,"used_usd":1,"limit_usd":0.001}')"
+# shellcheck disable=SC2016 # the dollar amounts are literal text
+state rate-limits 'usage status turned off' '=5h:10% 7d:60% spend:$1.00/$10.00 (10%)' '' \
+    '{"rate_limits":{"five_hour":{"used_percentage":10},"seven_day":{"used_percentage":60},"spend_limit":{"used_percentage":10,"used_usd":1,"limit_usd":10}}}' \
+    'RATE_SHOW_USAGE_STATUS="false"'
+# shellcheck disable=SC2016 # the dollar amounts are literal text
+SEED=seed_cooldown state rate-limits 'cooldown with spend' 'm spend:$1.00/$10.00' '' \
+    "$(spend '{"used_usd":1,"limit_usd":10}')"
+
+# Readings from the usage API: cached, stale and freshly fetched.
+seed_cached() { seed "$1" rate_limits_usage "$CACHED" "${CACHED_AGE:-0}"; }
+SEED=seed_cached
+CACHED=$usage CACHED_AGE=600 state rate-limits 'stale cached reading' '=5h:42%~10m [OK] 7d:10%~10m [OK]' ''
+CACHED='{"five_hour":{"utilization":42,"resets_at":"2099-01-01T00:00:00Z"},"seven_day":{"utilization":10,"resets_at":"2099-01-01T00:00:00Z"}}' \
+    state rate-limits 'cached reset times' '=5h:42% [OK] (5h 0m) 7d:10% [OK] (7d 0h)' ''
+CACHED='{"five_hour":{"utilization":42,"resets_at":"2000-01-01T00:00:00Z"},"seven_day":{"utilization":10}}' \
+    state rate-limits 'cached window over' '=5h:-- 7d:10% [OK]' ''
+CACHED='not json' state rate-limits 'unreadable cache' '=5h:-- 7d:--' ''
+# The token is a placeholder and curl is a stub: nothing leaves the machine.
+seed_credentials() {
+    printf '{"claudeAiOauth":{"accessToken":"placeholder"}}\n' > "$1/.credentials.json" &&
+        chmod 600 "$1/.credentials.json" || exit 1
+}
+# shellcheck disable=SC2016 # expanded by the stub
+stubs api-ok curl 'while [ $# -gt 0 ]; do [ "$1" = -o ] && out=$2; shift; done; cat > /dev/null
+echo "{\"five_hour\":{\"utilization\":42},\"seven_day\":{\"utilization\":10}}" > "$out"; printf 200'
+stubs api-limited curl 'cat > /dev/null; printf 429'
+SEED=seed_credentials
+state rate-limits 'fetched reading' '=5h:42% [OK] 7d:10% [OK]' api-ok
+state rate-limits 'refused by the API' '=5h:-- 7d:--' api-limited
+SEED=
+
 state time 'date and time' 'DATE: ' ''
 state time 'compact' 'TIME: ' '' '' 'DISPLAY_MODE="compact"'
 
 state battery 'charging' 'BAT: 73% CHG' ''
-state battery 'low' 'LOW: 15%' batt-low
-state battery 'critical' 'CRIT: 5%' batt-crit
+state battery 'low, on battery power' '=LOW: 15%' batt-low
+state battery 'critical, on battery power' '=CRIT: 5%' batt-crit
 state battery 'charging without a number' 'BAT: CHG' '' '' 'BATTERY_SHOW_PERCENTAGE="false"'
 state battery 'no reading' 'BAT: --' batt-gone
 
@@ -289,7 +408,10 @@ for pair in '☀️:clear' '⛅️:partly cloudy' '☁️:cloudy' '🌫:fog' '�
 done
 MODES=("$MONO" "$NOICONS")
 state weather 'condition alone' 'clear' '' '' 'WEATHER_SHOW_TEMP="false"'
+state weather 'temperature alone' '=72F' sky-1 '' 'WEATHER_SHOW_COND="false"'
 state weather 'no reading' '--' none
+
+settle
 
 # A module missing from the states above fails here, so a new one cannot skip
 # the rule.
@@ -326,21 +448,35 @@ everything() {
 mkdir "$TEST_BASE/installed" || exit 1
 cp -R "$PROJECT_ROOT/cortado.sh" "$PROJECT_ROOT/VERSION" "$PROJECT_ROOT/lib" "$PROJECT_ROOT/modules" \
     "$TEST_BASE/installed/" || exit 1
+# Each install and display mode shares one config dir, so its renders run in turn.
+looks() {
+    local out="$1" display="$2" theme sb
+    sb=$(new_sandbox) || exit 1
+    seed "$sb" update_check available:99.0.0
+    everything "$sb" 'USE_ICONS="false"' "DISPLAY_MODE=\"$display\"" > "$out.base"
+    for theme in minimal vibrant nerd; do
+        everything "$sb" 'USE_ICONS="false"' "DISPLAY_MODE=\"$display\"" "COLOR_THEME=\"$theme\"" > "$out.$theme"
+    done
+    everything "$sb" 'COLOR_THEME="monochrome"' "DISPLAY_MODE=\"$display\"" > "$out.monochrome"
+}
 for install in packaged:"$PROJECT_ROOT" installed:"$TEST_BASE/installed"; do
-    RENDER_ROOT=${install#*:}
     for display in normal compact; do
-        label="all modules, ${install%%:*}, $display"
-        sb=$(new_sandbox) || exit 1
-        seed "$sb" update_check available:99.0.0
-        base=$(everything "$sb" 'USE_ICONS="false"' "DISPLAY_MODE=\"$display\"")
+        throttle
+        RENDER_ROOT=${install#*:} looks "$TEST_BASE/results/${install%%:*}-$display" "$display" &
+    done
+done
+wait
+for install in packaged installed; do
+    for display in normal compact; do
+        label="all modules, $install, $display"
+        base=$(cat "$TEST_BASE/results/$install-$display.base")
         assert_contains "$label: the whole line renders" 'BAT: ' "$base"
         assert_ascii "$label" "$base"
         for theme in minimal vibrant nerd; do
             assert_eq "$label: USE_ICONS=false looks the same under $theme" "$base" \
-                "$(everything "$sb" 'USE_ICONS="false"' "DISPLAY_MODE=\"$display\"" "COLOR_THEME=\"$theme\"")"
+                "$(cat "$TEST_BASE/results/$install-$display.$theme")"
         done
-        assert_ascii "$label, monochrome" \
-            "$(everything "$sb" 'COLOR_THEME="monochrome"' "DISPLAY_MODE=\"$display\"")"
+        assert_ascii "$label, monochrome" "$(cat "$TEST_BASE/results/$install-$display.monochrome")"
     done
 done
 RENDER_ROOT=
