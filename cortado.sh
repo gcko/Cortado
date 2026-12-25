@@ -1139,7 +1139,7 @@ main() {
         done
     fi
     if [ "$_CORTADO_CONF_ALLOW_BASH" = true ]; then
-        log_debug "$_CORTADO_CONF_BASH_DEPRECATED"
+        log_debug "${_CORTADO_CONF_BASH_DEPRECATED:-}"
     fi
     report_module_refusals
 

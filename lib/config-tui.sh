@@ -578,7 +578,7 @@ _cfg_show() {
         if [ "$_CFG_GLOBAL_CONFIG_REFUSED" != true ] && [ -e "$path" ]; then
             echo "CORTADO_CONF_ALLOW_BASH=1: this file is sourced as Bash."
         fi
-        echo "$_CORTADO_CONF_BASH_DEPRECATED"
+        echo "${_CORTADO_CONF_BASH_DEPRECATED:-}"
     fi
     if [ "$scope" = "global" ] && [ "${CONFIG_UNREAD[0]+set}" ]; then
         echo ""
