@@ -276,9 +276,8 @@ SH
 cat > "$fault_bin/basename" <<'SH'
 #!/bin/bash
 case "$INSTALLER_TEST_FAULT" in
-    directory) [ "$1" != "$HOME" ] || exit 1 ;;
     empty-directory)
-        if [ "$1" = "$HOME" ] || [ "${2:-}" = "$HOME" ]; then
+        if [ "${2:-}" = "$HOME" ]; then
             exit 0
         fi
         ;;
@@ -325,6 +324,14 @@ chmod +x "$fault_bin/"* || exit 1
 # while failing the operation so each exit-status check has its own regression.
 cat > "$TEST_BASE/fault-env" <<'SH'
 case "$INSTALLER_TEST_FAULT" in
+    directory|empty-directory)
+        # A renderer whose directory module cannot read a name. The function is
+        # read-only, so the module file cannot replace it.
+        module_directory() {
+            if [ "$INSTALLER_TEST_FAULT" = directory ]; then echo 'Dir: --'; else echo 'Dir: '; fi
+        }
+        readonly -f module_directory
+        ;;
     generate|generate-header|missing-generated|symlink-generated)
         cat() {
             command cat "$@" || return

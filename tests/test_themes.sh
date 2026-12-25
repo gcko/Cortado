@@ -173,7 +173,7 @@ assert_eq 'minimal: compact mode' 'cortado|ctx ━━━───── 42%· (7
         'MODULE_ORDER="directory,context,git,model,cost,time"')"
 assert_eq 'minimal: a folder label needs no second name' 'Dir: --' \
     "$(render '{}' 'COLOR_THEME="minimal"' 'MODULE_ORDER="directory"' 'DIRECTORY_STYLE="both"')"
-stub none date 'case "$*" in "+12/25"|"+02:30 PM") exit 1 ;; esac; exec /bin/date "$@"'
+stub none date 'case "$*" in "+12/25"*|"+02:30 PM") exit 1 ;; esac; exec /bin/date "$@"'
 assert_eq 'minimal: a clock without a reading is named' 'time -- --' \
     "$(STUBS="$TEST_BASE/none" render '{}' 'COLOR_THEME="minimal"' 'MODULE_ORDER="time"')"
 stub none git 'case "$*" in "rev-parse --git-dir") echo .git ;; "symbolic-ref --short HEAD") echo 2-fix ;; esac'

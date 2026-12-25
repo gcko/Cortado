@@ -97,6 +97,33 @@ assert_eq "legacy escaped-pipe pattern does not match"           "legacy_pattern
 kill "${_pids[@]}" 2>/dev/null
 wait 2>/dev/null
 
+# --- Xcode projects are found by name, as `ls` found them (#121) --------------
+XCODE_DIR=$(mktemp -d "${TMPDIR:-/tmp}/cortado-xcode.XXXXXX")
+xcode() {
+    mkdir "$XCODE_DIR/$1" || return 1
+    printf '%s' "$XCODE_DIR/$1"
+}
+detect() {
+    PROJECT_STYLE=text PROJECT_SHOW_DEV_SERVER=false PROJECT_SHOW_BUILD=false module_project "$1"
+}
+assert_eq "an empty directory has no project" "" "$(detect "$(xcode none)")"
+dir=$(xcode project); mkdir "$dir/App.xcodeproj"
+assert_eq "an Xcode project is Swift" "Swift" "$(detect "$dir")"
+dir=$(xcode workspace); mkdir "$dir/a b.xcworkspace"
+assert_eq "an Xcode workspace is Swift" "Swift" "$(detect "$dir")"
+dir=$(xcode dangling); ln -s /nonexistent/target "$dir/App.xcodeproj"
+assert_eq "a dangling Xcode link is Swift" "Swift" "$(detect "$dir")"
+dir=$(xcode file); : > "$dir/App.xcodeproj"
+assert_eq "a file named as an Xcode project is Swift" "Swift" "$(detect "$dir")"
+dir=$(xcode hidden); mkdir "$dir/.App.xcodeproj"
+assert_eq "a hidden Xcode project is not looked at" "" "$(detect "$dir")"
+if [ "$(id -u)" != 0 ]; then
+    dir=$(xcode unlisted); mkdir "$dir/App.xcodeproj"; chmod 000 "$dir/App.xcodeproj"
+    assert_eq "an Xcode project that cannot be listed is not one" "" "$(detect "$dir")"
+    chmod 700 "$dir/App.xcodeproj"
+fi
+rm -rf "$XCODE_DIR"
+
 echo ""
 echo "Results: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ] && exit 0 || exit 1

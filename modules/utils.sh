@@ -110,7 +110,8 @@ _atomic_write_file() {
         staging=$(mktemp "${target}.XXXXXX" 2>/dev/null) || return 1
         trap 'rm -f -- "$staging" 2>/dev/null' EXIT
         trap 'exit 143' TERM
-        "$@" >| "$staging" && mv -f -- "$staging" "$target"
+        # Once renamed there is no staging file left to remove.
+        "$@" >| "$staging" && mv -f -- "$staging" "$target" && trap - EXIT
     ) 2>/dev/null
 }
 
@@ -130,9 +131,13 @@ cache_set() {
     init_cache
 
     local cache_file="$CACHE_DIR/${key}"
-    local cache_dirname
-    cache_dirname=$(dirname "$cache_file")
-    mkdir -p "$cache_dirname" 2>/dev/null
+    # init_cache made the directory of a flat key.
+    case "$key" in
+        */*)
+            local cache_dirname
+            cache_dirname=$(dirname "$cache_file")
+            mkdir -p "$cache_dirname" 2>/dev/null ;;
+    esac
     _atomic_write_file "$cache_file" printf '%s\n' "$value"
 }
 
@@ -954,17 +959,29 @@ ascii_glyph_reply() {
 
 # Truncate string to max length
 # Usage: truncate_string <string> <max_length>
-truncate_string() {
+truncate_string_reply() {
     local str="$1"
     local max_len
     safe_int_reply "$2" 0; max_len=$REPLY
 
     if [ "$max_len" -gt 0 ] && [ ${#str} -gt "$max_len" ]; then
+        # Before 4.2 a negative length is an error that ends the caller, which
+        # is the whole module when this is not in a capture (#121).
+        if [ "$max_len" -lt 3 ]; then
+            case "${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}" in
+                3.*|4.0|4.1) REPLY=; return 0 ;;
+            esac
+        fi
         local truncated="${str:0:$((max_len-3))}"
-        echo "${truncated}..."
+        REPLY="${truncated}..."
     else
-        echo "$str"
+        REPLY=$str
     fi
+}
+
+truncate_string() {
+    truncate_string_reply "$@"
+    echo "$REPLY"
 }
 
 # =============================================================================
@@ -1054,12 +1071,12 @@ format_cooldown() {
 }
 
 # Format seconds into human-readable time (e.g., "2h 15m" or "3d 5h")
-format_time_remaining() {
+format_time_remaining_reply() {
     local seconds
     safe_int_reply "$1" 0; seconds=$REPLY
 
     if [ "$seconds" -le 0 ]; then
-        echo "now"
+        REPLY=now
         return
     fi
 
@@ -1068,12 +1085,17 @@ format_time_remaining() {
     local minutes=$(((seconds % 3600) / 60))
 
     if [ "$days" -gt 0 ]; then
-        echo "${days}d ${hours}h"
+        REPLY="${days}d ${hours}h"
     elif [ "$hours" -gt 0 ]; then
-        echo "${hours}h ${minutes}m"
+        REPLY="${hours}h ${minutes}m"
     else
-        echo "${minutes}m"
+        REPLY="${minutes}m"
     fi
+}
+
+format_time_remaining() {
+    format_time_remaining_reply "$@"
+    echo "$REPLY"
 }
 
 # =============================================================================

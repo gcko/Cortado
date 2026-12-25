@@ -393,6 +393,69 @@ _rate_reset_epoch_reply() {
     [ "$REPLY" -gt 0 ] || REPLY=0
 }
 
+# One read of the history file for both projections. Each window takes the rows
+# holding its reset time, at most the last 10 (5-hour) or 50 (7-day), and sets
+# the caller's window_5h_first/_last or window_7d_first/_last to the ends of
+# that run. An empty reset is not looked for.
+# The time and the window's reading reach arithmetic, so a row is taken only if
+# the first is digits and the second a number as jq spells one; any other row is
+# skipped.
+# Usage: _read_usage_windows <file> <5h reset> <7d reset>
+_read_usage_windows() {
+    local file="$1" reset_5h="$2" reset_7d="$3" line
+    local count_5h=0 count_7d=0 LC_ALL=C
+    local -a rows_5h rows_7d
+    local number='([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+-]?[0-9]+)?'
+    local good_5h="^[0-9]{1,18},$number(,|$)" good_7d="^[0-9]{1,18},[^,]*,$number(,|$)"
+    [ -r "$file" ] || return 0
+    while IFS= read -r line || [ -n "$line" ]; do
+        if [ -n "$reset_5h" ] && [[ "$line" == *"$reset_5h"* && "$line" =~ $good_5h ]]; then
+            rows_5h[count_5h % 10]=$line
+            count_5h=$((count_5h + 1))
+        fi
+        if [ -n "$reset_7d" ] && [[ "$line" == *"$reset_7d"* && "$line" =~ $good_7d ]]; then
+            rows_7d[count_7d % 50]=$line
+            count_7d=$((count_7d + 1))
+        fi
+    done < "$file"
+    if [ "$count_5h" -gt 0 ]; then
+        window_5h_first=${rows_5h[count_5h > 10 ? count_5h % 10 : 0]}
+        window_5h_last=${rows_5h[(count_5h - 1) % 10]}
+    fi
+    if [ "$count_7d" -gt 0 ]; then
+        window_7d_first=${rows_7d[count_7d > 50 ? count_7d % 50 : 0]}
+        window_7d_last=${rows_7d[(count_7d - 1) % 50]}
+    fi
+}
+
+# Set REPLY to field <n> of a comma-separated row, as cut -d, -f<n> reads it: a
+# row without a comma is every field, and a field past the end is empty.
+_history_field_reply() {
+    local rest="$1" n="$2"
+    REPLY=$rest
+    case "$rest" in *,*) ;; *) return 0 ;; esac
+    while [ "$n" -gt 1 ]; do
+        case "$rest" in
+            *,*) rest=${rest#*,} ;;
+            *) REPLY=; return 0 ;;
+        esac
+        n=$((n - 1))
+    done
+    REPLY=${rest%%,*}
+}
+
+# Whether a payload reading was recorded in the last <ttl> seconds. The stamp
+# holds the time it was written; one that is not a number, or is ahead of the
+# clock, counts as missing.
+# Usage: _payload_recorded_recently <now> <ttl>
+_payload_recorded_recently() {
+    local file="$CACHE_DIR/rate_limits_payload_recorded" now="$1" ttl="$2" stamp=''
+    [ -f "$file" ] || return 1
+    IFS= read -r stamp 2>/dev/null < "$file" || :
+    [[ "$stamp" =~ ^[1-9][0-9]{0,10}$ ]] && [ "$stamp" -le "$now" ] || return 1
+    ! [ "$((now - stamp))" -gt "$ttl" ] 2>/dev/null
+}
+
 # Render the placeholder line shown when no 5-hour or 7-day usage is available.
 _render_placeholder() {
     local show_5h="$1"
@@ -447,6 +510,8 @@ module_rate_limits() {
     local age_marker=""
 
     local five_hour seven_day five_hour_reset seven_day_reset
+    # Reset times the payload gave as numbers need no parsing.
+    local five_hour_known='' seven_day_known=''
     # Prefer the parsed payload and keep its readings out of the shared API cache.
     if [ "${CTX_HAS_RATES:-false}" = "true" ]; then
         from_payload=true
@@ -454,27 +519,35 @@ module_rate_limits() {
         seven_day="${CTX_SEVEN_DAY#-}"
         five_hour_reset="$CTX_FIVE_RESET"
         seven_day_reset="$CTX_SEVEN_RESET"
+        five_hour_known="${CTX_FIVE_RESET_EPOCH:-}"
+        seven_day_known="${CTX_SEVEN_RESET_EPOCH:-}"
     else
         # Check if we're in API backoff (429 cooldown). The probe result is shared
         # with _get_claude_usage so it does not repeat the check in this process.
-        if backoff_remaining=$(_check_backoff); then
+        # Each test before a $( ) keeps an absent file from costing a process.
+        if [ -f "$CACHE_DIR/rate_limits_backoff" ] && backoff_remaining=$(_check_backoff); then
             in_backoff=true
             export RATE_BACKOFF_PROBED=true RATE_BACKOFF_ACTIVE=true
             export RATE_BACKOFF_REMAINING="$backoff_remaining"
         fi
 
         local cache_file="$CACHE_DIR/$cache_key" cached_usage cache_age
-        if cached_usage=$(_read_usage_cache "$cache_file" "$cache_ttl"); then
+        if [ -f "$cache_file" ] && cached_usage=$(_read_usage_cache "$cache_file" "$cache_ttl"); then
             usage_data=${cached_usage#*$'\n'}
         fi
 
         # Fetch fresh data if cache miss
         if [ -z "$usage_data" ]; then
-            usage_data=$(_get_claude_usage)
+            # Without a credentials file there is nothing to fetch with.
+            if [ "$in_backoff" = true ] ||
+                [ -f "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/.credentials.json" ]; then
+                usage_data=$(_get_claude_usage)
+            fi
             if [ -n "$usage_data" ]; then
                 cache_set "$cache_key" "$usage_data"
                 fresh_fetch=true
-            elif cached_usage=$(_read_usage_cache "$cache_file" 86400 "$cache_ttl"); then
+            elif [ -f "$cache_file" ] &&
+                cached_usage=$(_read_usage_cache "$cache_file" 86400 "$cache_ttl"); then
                 # API failed — serve the bounded fallback with its age.
                 usage_data=${cached_usage#*$'\n'}
                 cache_age=${cached_usage%%$'\n'*}
@@ -514,18 +587,26 @@ module_rate_limits() {
     local five_hour_reset_epoch=0 seven_day_reset_epoch=0
     if [ -n "$now" ]; then
         if [ -n "$five_hour_reset" ]; then
-            _rate_reset_epoch_reply "$five_hour_reset"; five_hour_reset_epoch=$REPLY
+            case "$five_hour_known" in
+                ''|0*|*[!0-9]*) _rate_reset_epoch_reply "$five_hour_reset" ;;
+                *) REPLY=$five_hour_known ;;
+            esac
+            five_hour_reset_epoch=$REPLY
             [ "$five_hour_reset_epoch" -gt 0 ] && [ "$five_hour_reset_epoch" -le "$now" ] && five_hour=""
         fi
         if [ -n "$seven_day_reset" ]; then
-            _rate_reset_epoch_reply "$seven_day_reset"; seven_day_reset_epoch=$REPLY
+            case "$seven_day_known" in
+                ''|0*|*[!0-9]*) _rate_reset_epoch_reply "$seven_day_reset" ;;
+                *) REPLY=$seven_day_known ;;
+            esac
+            seven_day_reset_epoch=$REPLY
             [ "$seven_day_reset_epoch" -gt 0 ] && [ "$seven_day_reset_epoch" -le "$now" ] && seven_day=""
         fi
     fi
 
     # History rows drive both projections and need two measured percentages.
     if [ -n "$now" ] && [ -n "$five_hour" ] && [ -n "$seven_day" ]; then
-        if [ "$from_payload" = "true" ] && ! cache_get "rate_limits_payload_recorded" "$cache_ttl" >/dev/null; then
+        if [ "$from_payload" = "true" ] && ! _payload_recorded_recently "$now" "$cache_ttl"; then
             cache_set "rate_limits_payload_recorded" "$now"
             fresh_fetch=true
         fi
@@ -539,6 +620,9 @@ module_rate_limits() {
     local seven_day_status=""
     local five_hour_remaining=0
     local seven_day_remaining=0
+    # Set by _read_usage_windows, at most once a render.
+    local window_5h_first='' window_5h_last='' window_7d_first='' window_7d_last=''
+    local windows_read=false
 
     # Parse 5-hour reset time and calculate projection
     if [ -n "$now" ] && [ -n "$five_hour" ] && [ -n "$five_hour_reset" ]; then
@@ -549,14 +633,16 @@ module_rate_limits() {
 
         # 5-hour projection
         if [ -f "$history_file" ] && [ "$five_hour_remaining" -gt 0 ]; then
-            local current_window_data=$(grep -F "$five_hour_reset" "$history_file" 2>/dev/null | tail -10)
-            if [ -n "$current_window_data" ]; then
-                local first_entry=$(echo "$current_window_data" | head -1)
-                local last_entry=$(echo "$current_window_data" | tail -1)
-                local first_ts=$(echo "$first_entry" | cut -d',' -f1)
-                local first_util=$(echo "$first_entry" | cut -d',' -f2)
-                local last_util=$(echo "$last_entry" | cut -d',' -f2)
-                local elapsed=$((now - first_ts))
+            if [ "$windows_read" = false ]; then
+                _read_usage_windows "$history_file" "$five_hour_reset" "$seven_day_reset"
+                windows_read=true
+            fi
+            if [ -n "$window_5h_last" ]; then
+                local first_ts first_util last_util
+                _history_field_reply "$window_5h_first" 1; first_ts=$REPLY
+                _history_field_reply "$window_5h_first" 2; first_util=$REPLY
+                _history_field_reply "$window_5h_last" 2; last_util=$REPLY
+                local elapsed=$((now - 10#$first_ts))
 
                 if [ "$elapsed" -gt 60 ] &&
                     _project_usage_reply "$five_hour" "$first_util" "$last_util" "$elapsed" "$five_hour_remaining"; then
@@ -576,14 +662,16 @@ module_rate_limits() {
 
         # 7-day projection (needs 12h of data)
         if [ -f "$history_file" ] && [ "$seven_day_remaining" -gt 0 ]; then
-            local current_window_data=$(grep -F "$seven_day_reset" "$history_file" 2>/dev/null | tail -50)
-            if [ -n "$current_window_data" ]; then
-                local first_entry=$(echo "$current_window_data" | head -1)
-                local last_entry=$(echo "$current_window_data" | tail -1)
-                local first_ts=$(echo "$first_entry" | cut -d',' -f1)
-                local first_util=$(echo "$first_entry" | cut -d',' -f3)
-                local last_util=$(echo "$last_entry" | cut -d',' -f3)
-                local elapsed=$((now - first_ts))
+            if [ "$windows_read" = false ]; then
+                _read_usage_windows "$history_file" "$five_hour_reset" "$seven_day_reset"
+                windows_read=true
+            fi
+            if [ -n "$window_7d_last" ]; then
+                local first_ts first_util last_util
+                _history_field_reply "$window_7d_first" 1; first_ts=$REPLY
+                _history_field_reply "$window_7d_first" 3; first_util=$REPLY
+                _history_field_reply "$window_7d_last" 3; last_util=$REPLY
+                local elapsed=$((now - 10#$first_ts))
                 local min_elapsed=$((12 * 3600))
 
                 if [ "$elapsed" -gt "$min_elapsed" ] &&
@@ -638,14 +726,18 @@ module_rate_limits() {
     if [ "$show_5h" = "true" ]; then
         result="${label_5h}:${five_hour_part}"
         if [ "$show_time" = "true" ] && [ "$five_hour_remaining" -gt 0 ] 2>/dev/null && ! is_compact "$compact"; then
-            result="${result} ($(format_time_remaining "$five_hour_remaining"))"
+            REPLY=
+            format_time_remaining_reply "$five_hour_remaining"
+            result="${result} ($REPLY)"
         fi
     fi
 
     if [ "$show_7d" = "true" ]; then
         result="${result:+$result }${label_7d}:${seven_day_part}"
         if [ "$show_time" = "true" ] && [ "$seven_day_remaining" -gt 0 ] 2>/dev/null && ! is_compact "$compact"; then
-            result="${result} ($(format_time_remaining "$seven_day_remaining"))"
+            REPLY=
+            format_time_remaining_reply "$seven_day_remaining"
+            result="${result} ($REPLY)"
         fi
     fi
 

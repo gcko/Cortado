@@ -36,13 +36,36 @@ _time_read() {
     fi
 }
 
+# One field of a joined reading, as $( ) of its own call gave it.
+_time_field_reply() {
+    REPLY=$1
+    while [[ "$REPLY" == *$'\n' ]]; do REPLY=${REPLY%$'\n'}; done
+    [[ "$REPLY" == *[![:space:]]* ]] || REPLY=--
+}
+
+# Set the caller's date_value and time_value from one date call, both formats
+# joined by a unit separator. When that could read differently from two calls (a
+# format that ends inside a conversion would take the separator into it), or it
+# fails, each field is read on its own.
+_time_read_pair() {
+    local separator=$'\037' percents='%%' unfinished='%[-_#^0-9EO:+.]*$' joined
+    local rest=${1//"$percents"/}
+    if [[ "$1$2" != *"$separator"* && ! "$rest" =~ $unfinished ]] &&
+        joined=$(date "+$1$separator$2" 2>/dev/null) && [[ "$joined" == *"$separator"* ]]; then
+        _time_field_reply "${joined%%"$separator"*}"; date_value=$REPLY
+        _time_field_reply "${joined#*"$separator"}"; time_value=$REPLY
+        return 0
+    fi
+    date_value=$(_time_read "$1")
+    time_value=$(_time_read "$2")
+}
+
 # The icon and the space after it, or nothing for a theme without icons.
 _time_icon_reply() {
     REPLY=
     [ -n "$1" ] || return 0
     get_icon_reply "$@"
-    # Preserve the existing echo and newline handling for unusual icon values.
-    case "$REPLY" in -*|*\\*|*$'\n') REPLY=$(get_icon "$@") ;; esac
+    echo_reply
     REPLY="$REPLY "
 }
 
@@ -71,12 +94,14 @@ module_time() {
         fi
     else
         # Normal mode: separate date and time
-        if [ "$show_date" = "true" ]; then
+        local date_value time_value
+        if [ "$show_date" = "true" ] && [ "$show_time" = "true" ]; then
+            _time_read_pair "$date_fmt" "$time_fmt"
+            result="$date_icon$date_value $clock_icon$time_value"
+        elif [ "$show_date" = "true" ]; then
             result="$date_icon$(_time_read "$date_fmt")"
-        fi
-
-        if [ "$show_time" = "true" ]; then
-            result="${result:+$result }$clock_icon$(_time_read "$time_fmt")"
+        elif [ "$show_time" = "true" ]; then
+            result="$clock_icon$(_time_read "$time_fmt")"
         fi
     fi
 

@@ -17,6 +17,13 @@ safe_int_reply() {
     esac
 }
 
+# Make REPLY what $( ) captured from a function that echoed it: echo takes a
+# word such as -n as an option, and $( ) drops trailing newlines.
+echo_reply() {
+    # shellcheck disable=SC2116 # What echo does to the word is what is wanted.
+    case "$REPLY" in -*|*\\*|*$'\n') REPLY=$(echo "$REPLY") ;; esac
+}
+
 safe_int() {
     safe_int_reply "$@"
     echo "$REPLY"
@@ -141,6 +148,10 @@ _cortado_jq() {
             elif type == "string"
                  and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})?$")
             then . else "" end;
+        # A reset given as a number needs no second conversion by the shell.
+        def reset_epoch:
+            if type == "number" then (floor | select(. >= 1 and . <= 253402300799)) // ""
+            else "" end;
         def shell_value:
             if type == "string" then gsub("\u0000"; "") | sub("\n+$"; "") else . end
             | @sh;
@@ -185,6 +196,8 @@ _cortado_jq() {
                 CTX_SEVEN_DAY: (($seven.used_percentage | utilization) // "-"),
                 CTX_FIVE_RESET: ($five.resets_at | reset_time),
                 CTX_SEVEN_RESET: ($seven.resets_at | reset_time),
+                CTX_FIVE_RESET_EPOCH: ($five.resets_at | reset_epoch),
+                CTX_SEVEN_RESET_EPOCH: ($seven.resets_at | reset_epoch),
                 CTX_SPEND_PERCENT: (($spend.used_percentage | spend_number) // ""),
                 CTX_SPEND_USED_USD: (($spend.used_usd | spend_number) // ""),
                 CTX_SPEND_LIMIT_USD: (($spend.limit_usd | spend_number | select(. > 0)) // "")
@@ -297,12 +310,14 @@ _with_payload_fields() {
     local CTX_MODEL_NAME='' CTX_OUTPUT_STYLE='' CTX_THINKING='' CTX_EFFORT='' CTX_SESSION_ID=''
     local CTX_HAS_RATES=false CTX_FIVE_HOUR='-' CTX_SEVEN_DAY='-' CTX_FIVE_RESET='' CTX_SEVEN_RESET=''
     local CTX_SPEND_PERCENT='' CTX_SPEND_USED_USD='' CTX_SPEND_LIMIT_USD=''
+    local CTX_FIVE_RESET_EPOCH='' CTX_SEVEN_RESET_EPOCH=''
     local -r CTX_READY=true
     if [ -n "$assignments" ]; then eval "$assignments"; fi
     readonly CTX_CURRENT_DIR CTX_CONTEXT_PERCENT CTX_CONTEXT_SIZE CTX_CURRENT_TOKENS \
         CTX_COST_USD CTX_DURATION_MS CTX_TOTAL_IN CTX_TOTAL_OUT CTX_MODEL_NAME \
         CTX_OUTPUT_STYLE CTX_THINKING CTX_EFFORT CTX_SESSION_ID CTX_HAS_RATES \
         CTX_FIVE_HOUR CTX_SEVEN_DAY CTX_FIVE_RESET CTX_SEVEN_RESET \
-        CTX_SPEND_PERCENT CTX_SPEND_USED_USD CTX_SPEND_LIMIT_USD
+        CTX_SPEND_PERCENT CTX_SPEND_USED_USD CTX_SPEND_LIMIT_USD \
+        CTX_FIVE_RESET_EPOCH CTX_SEVEN_RESET_EPOCH
     "$@"
 }

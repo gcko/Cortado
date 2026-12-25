@@ -187,6 +187,17 @@ assert_eq 'the installer runs end to end on macOS and Ubuntu' \
     "$(printf '%s\n' "$e2e_step" | grep -E '^ *if:')"
 assert_eq 'the end-to-end step runs the installer scenario' '        run: /bin/bash tests/test_install_e2e.sh' \
     "$(printf '%s\n' "$e2e_step" | grep -E '^ *run:')"
+# The process budget is checked in every job, before anything that runs suites.
+count_step=$(step 'Count the processes a render starts')
+assert_eq 'every job counts the render processes' \
+    "        if: \${{ !cancelled() && steps.tools.outcome == 'success' }}" \
+    "$(printf '%s\n' "$count_step" | grep -E '^ *if:')"
+assert_eq 'the count step runs the process check' '        run: /bin/bash tests/render_processes.sh' \
+    "$(printf '%s\n' "$count_step" | grep -E '^ *run:')"
+assert_eq 'the processes are counted before the end-to-end run and the suites' \
+    'Count the processes a render starts' \
+    "$(sed -n 's/^      - name: //p' "$WORKFLOW" |
+        grep -E '^(Count the processes|Record |Install, update|Run the suites|Run all suites)' | head -n 1)"
 # A tolerated failure reads as success, so only the cache and timing steps may.
 tolerated=$(awk '/^ *#/ { next }
     /^  [^ ]/ { name = $0; sub(/^ +/, "", name) }

@@ -161,6 +161,13 @@ jobs:
             exit 1
           fi
 
+      # The number of processes a render starts is steady where its time is not,
+      # so every job holds it to a budget. Other processes can only raise a
+      # count, so this runs before the suites, with nothing beside it.
+      - name: Count the processes a render starts
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
+        run: /bin/bash tests/render_processes.sh
+
       # The timing steps run before the suites, so they time a quiet runner
       # rather than one still busy with the parallel suites' leftovers.
       # The Ubuntu job enforces the default-render p95 limit of 200 ms. Its p95

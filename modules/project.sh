@@ -42,56 +42,86 @@
 
 # Get project icon (allows custom overrides). A theme may have one icon for
 # every type, or none.
-_get_project_icon() {
+_project_icon_reply() {
     local project_type="$1"
     local default_icon="${_THEME_PROJECT_ICON-$2}"
 
     case "$project_type" in
-        nuxt)    echo "${PROJECT_ICON_NUXT:-$default_icon}" ;;
-        nextjs)  echo "${PROJECT_ICON_NEXTJS:-$default_icon}" ;;
-        vite)    echo "${PROJECT_ICON_VITE:-$default_icon}" ;;
-        svelte)  echo "${PROJECT_ICON_SVELTE:-$default_icon}" ;;
-        astro)   echo "${PROJECT_ICON_ASTRO:-$default_icon}" ;;
-        remix)   echo "${PROJECT_ICON_REMIX:-$default_icon}" ;;
-        node)    echo "${PROJECT_ICON_NODE:-$default_icon}" ;;
-        rust)    echo "${PROJECT_ICON_RUST:-$default_icon}" ;;
-        go)      echo "${PROJECT_ICON_GO:-$default_icon}" ;;
-        python)  echo "${PROJECT_ICON_PYTHON:-$default_icon}" ;;
-        ruby)    echo "${PROJECT_ICON_RUBY:-$default_icon}" ;;
-        php)     echo "${PROJECT_ICON_PHP:-$default_icon}" ;;
-        swift)   echo "${PROJECT_ICON_SWIFT:-$default_icon}" ;;
-        kotlin)  echo "${PROJECT_ICON_KOTLIN:-$default_icon}" ;;
-        java)    echo "${PROJECT_ICON_JAVA:-$default_icon}" ;;
-        elixir)  echo "${PROJECT_ICON_ELIXIR:-$default_icon}" ;;
-        deno)    echo "${PROJECT_ICON_DENO:-$default_icon}" ;;
-        bun)     echo "${PROJECT_ICON_BUN:-$default_icon}" ;;
-        *)       echo "$default_icon" ;;
+        nuxt)    REPLY="${PROJECT_ICON_NUXT:-$default_icon}" ;;
+        nextjs)  REPLY="${PROJECT_ICON_NEXTJS:-$default_icon}" ;;
+        vite)    REPLY="${PROJECT_ICON_VITE:-$default_icon}" ;;
+        svelte)  REPLY="${PROJECT_ICON_SVELTE:-$default_icon}" ;;
+        astro)   REPLY="${PROJECT_ICON_ASTRO:-$default_icon}" ;;
+        remix)   REPLY="${PROJECT_ICON_REMIX:-$default_icon}" ;;
+        node)    REPLY="${PROJECT_ICON_NODE:-$default_icon}" ;;
+        rust)    REPLY="${PROJECT_ICON_RUST:-$default_icon}" ;;
+        go)      REPLY="${PROJECT_ICON_GO:-$default_icon}" ;;
+        python)  REPLY="${PROJECT_ICON_PYTHON:-$default_icon}" ;;
+        ruby)    REPLY="${PROJECT_ICON_RUBY:-$default_icon}" ;;
+        php)     REPLY="${PROJECT_ICON_PHP:-$default_icon}" ;;
+        swift)   REPLY="${PROJECT_ICON_SWIFT:-$default_icon}" ;;
+        kotlin)  REPLY="${PROJECT_ICON_KOTLIN:-$default_icon}" ;;
+        java)    REPLY="${PROJECT_ICON_JAVA:-$default_icon}" ;;
+        elixir)  REPLY="${PROJECT_ICON_ELIXIR:-$default_icon}" ;;
+        deno)    REPLY="${PROJECT_ICON_DENO:-$default_icon}" ;;
+        bun)     REPLY="${PROJECT_ICON_BUN:-$default_icon}" ;;
+        *)       REPLY="$default_icon" ;;
     esac
 }
 
+_get_project_icon() {
+    _project_icon_reply "$@"
+    echo "$REPLY"
+}
+
 # Format project output based on style
-_format_project() {
+_format_project_reply() {
     local icon="$1"
     local name="$2"
     local style="${PROJECT_STYLE:-both}"
 
     # In ASCII mode, or under a theme without an icon here, the name stands alone.
     if [ "${USE_ICONS:-true}" != "true" ] || [ -z "$icon${_THEME_PROJECT_ICON-default}" ]; then
-        echo "$name"
+        REPLY=$name
         return
     fi
 
     case "$style" in
         icon)
-            echo "$icon"
+            REPLY=$icon
             ;;
         text)
-            echo "$name"
+            REPLY=$name
             ;;
         *)  # both (default)
-            echo "$icon $name"
+            REPLY="$icon $name"
             ;;
     esac
+}
+
+_format_project() {
+    _format_project_reply "$@"
+    echo "$REPLY"
+}
+
+# Set REPLY to the section for a project type, its default icon and its name.
+_project_reply() {
+    _project_icon_reply "$1" "$2"; echo_reply
+    _format_project_reply "$REPLY" "$3"; echo_reply
+}
+
+# Whether one of these paths is there, as `ls` found it: a directory only if it
+# can be listed, and a link even if it leads nowhere.
+_project_has_entry() {
+    local path
+    for path; do
+        if [ -d "$path" ]; then
+            [ ! -r "$path" ] || return 0
+        elif [ -e "$path" ] || [ -L "$path" ]; then
+            return 0
+        fi
+    done
+    return 1
 }
 
 module_project() {
@@ -108,48 +138,48 @@ module_project() {
     # Detect project type
     if [ -f "$current_dir/package.json" ]; then
         if [ -f "$current_dir/nuxt.config.ts" ] || [ -f "$current_dir/nuxt.config.js" ]; then
-            result=$(_format_project "$(_get_project_icon nuxt "⚡")" "Nuxt")
+            _project_reply nuxt "⚡" "Nuxt"; result=$REPLY
         elif [ -f "$current_dir/next.config.js" ] || [ -f "$current_dir/next.config.ts" ] || [ -f "$current_dir/next.config.mjs" ]; then
-            result=$(_format_project "$(_get_project_icon nextjs "▲")" "Next.js")
+            _project_reply nextjs "▲" "Next.js"; result=$REPLY
         elif [ -f "$current_dir/vite.config.ts" ] || [ -f "$current_dir/vite.config.js" ]; then
-            result=$(_format_project "$(_get_project_icon vite "⚡")" "Vite")
+            _project_reply vite "⚡" "Vite"; result=$REPLY
         elif [ -f "$current_dir/svelte.config.js" ]; then
-            result=$(_format_project "$(_get_project_icon svelte "🔥")" "Svelte")
+            _project_reply svelte "🔥" "Svelte"; result=$REPLY
         elif [ -f "$current_dir/astro.config.mjs" ]; then
-            result=$(_format_project "$(_get_project_icon astro "🚀")" "Astro")
+            _project_reply astro "🚀" "Astro"; result=$REPLY
         elif [ -f "$current_dir/remix.config.js" ]; then
-            result=$(_format_project "$(_get_project_icon remix "💿")" "Remix")
+            _project_reply remix "💿" "Remix"; result=$REPLY
         else
-            result=$(_format_project "$(_get_project_icon node "📦")" "Node.js")
+            _project_reply node "📦" "Node.js"; result=$REPLY
         fi
     elif [ -f "$current_dir/Cargo.toml" ]; then
-        result=$(_format_project "$(_get_project_icon rust "🦀")" "Rust")
+        _project_reply rust "🦀" "Rust"; result=$REPLY
     elif [ -f "$current_dir/go.mod" ]; then
-        result=$(_format_project "$(_get_project_icon go "🐹")" "Go")
+        _project_reply go "🐹" "Go"; result=$REPLY
     elif [ -f "$current_dir/requirements.txt" ] || [ -f "$current_dir/pyproject.toml" ] || [ -f "$current_dir/setup.py" ]; then
-        result=$(_format_project "$(_get_project_icon python "🐍")" "Python")
+        _project_reply python "🐍" "Python"; result=$REPLY
     elif [ -f "$current_dir/Gemfile" ]; then
-        result=$(_format_project "$(_get_project_icon ruby "💎")" "Ruby")
+        _project_reply ruby "💎" "Ruby"; result=$REPLY
     elif [ -f "$current_dir/composer.json" ]; then
-        result=$(_format_project "$(_get_project_icon php "🐘")" "PHP")
-    elif ls "$current_dir"/*.xcodeproj 1>/dev/null 2>&1 || ls "$current_dir"/*.xcworkspace 1>/dev/null 2>&1 || [ -f "$current_dir/Package.swift" ]; then
-        result=$(_format_project "$(_get_project_icon swift "🍎")" "Swift")
+        _project_reply php "🐘" "PHP"; result=$REPLY
+    elif _project_has_entry "$current_dir"/*.xcodeproj "$current_dir"/*.xcworkspace || [ -f "$current_dir/Package.swift" ]; then
+        _project_reply swift "🍎" "Swift"; result=$REPLY
     elif [ -f "$current_dir/build.gradle" ] || [ -f "$current_dir/build.gradle.kts" ]; then
         if grep -q "kotlin" "$current_dir/build.gradle" 2>/dev/null || grep -q "kotlin" "$current_dir/build.gradle.kts" 2>/dev/null; then
-            result=$(_format_project "$(_get_project_icon kotlin "🟣")" "Kotlin")
+            _project_reply kotlin "🟣" "Kotlin"; result=$REPLY
         elif [ -d "$current_dir/app/src/main/kotlin" ]; then
-            result=$(_format_project "$(_get_project_icon kotlin "🟣")" "Kotlin")
+            _project_reply kotlin "🟣" "Kotlin"; result=$REPLY
         else
-            result=$(_format_project "$(_get_project_icon java "☕")" "Java")
+            _project_reply java "☕" "Java"; result=$REPLY
         fi
     elif [ -f "$current_dir/settings.gradle.kts" ]; then
-        result=$(_format_project "$(_get_project_icon kotlin "🟣")" "Kotlin")
+        _project_reply kotlin "🟣" "Kotlin"; result=$REPLY
     elif [ -f "$current_dir/mix.exs" ]; then
-        result=$(_format_project "$(_get_project_icon elixir "💧")" "Elixir")
+        _project_reply elixir "💧" "Elixir"; result=$REPLY
     elif [ -f "$current_dir/deno.json" ] || [ -f "$current_dir/deno.jsonc" ]; then
-        result=$(_format_project "$(_get_project_icon deno "🦕")" "Deno")
+        _project_reply deno "🦕" "Deno"; result=$REPLY
     elif [ -f "$current_dir/bun.lockb" ]; then
-        result=$(_format_project "$(_get_project_icon bun "🍞")" "Bun")
+        _project_reply bun "🍞" "Bun"; result=$REPLY
     fi
 
     # Check for dev server / build process.

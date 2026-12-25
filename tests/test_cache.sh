@@ -267,6 +267,30 @@ for dir in linked shared; do
 done
 assert_eq "a refused shared cache dir keeps its mode"   "drwxr-xr-x" "$(ls -ld "$TEST_BASE/shared" | cut -c1-10)"
 
+# A flat key needs no directory of its own, and a published file leaves nothing
+# to remove, so neither starts a program (#121).
+CACHE_DIR="$TEST_BASE/cache-calls"
+: > "$TEST_BASE/calls"
+# shellcheck disable=SC2329 # cache_set calls these, if it still does.
+(
+    dirname() { echo dirname >> "$TEST_BASE/calls"; command dirname "$@"; }
+    rm() { echo rm >> "$TEST_BASE/calls"; command rm "$@"; }
+    cache_set flat value
+)
+assert_eq "cache_set of a flat key stores it"              "value" "$(cache_get flat)"
+assert_eq "cache_set of a flat key runs no dirname or rm"  ""      "$(cat "$TEST_BASE/calls")"
+mkdir "$CACHE_DIR/taken"
+cache_set taken value 2>/dev/null
+assert_eq "a key that is a directory is still refused"     ""      "$(ls "$CACHE_DIR/taken")"
+# shellcheck disable=SC2329
+(
+    mv() { return 1; }
+    cache_set flat newer
+)
+assert_eq "a failed publication keeps the reading"         "value" "$(cache_get flat)"
+assert_eq "a failed publication removes its staging file"  "flat
+taken"  "$(ls "$CACHE_DIR")"
+
 rm -rf "$TEST_BASE"
 
 echo ""

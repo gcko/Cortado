@@ -7,10 +7,7 @@ PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 cat > "$TEST_BASE/bin/basename" <<'STUB'
 #!/bin/bash
-if [ "$TEST_SAMPLE" = failed-basename ] && [ "$1" = /nonexistent/fixture-project ]; then
-    exit 1
-fi
-exec /usr/bin/basename "$@"
+exit 1
 STUB
 chmod +x "$TEST_BASE/bin/basename"
 
@@ -71,8 +68,56 @@ direct_directory() (
 assert_eq 'directory uses its explicit argument in a direct call' 'DIR: explicit' "$(direct_directory)"
 
 check_render 'directory preserves a dash-prefixed basename' 'DIR: -foo' normal '{"cwd":"-foo"}'
-check_render 'directory shows absence when basename fails for the workspace path' 'DIR: --' \
-    failed-basename '{"workspace":{"current_dir":"/nonexistent/fixture-project"}}'
+check_render 'directory reads the name without starting a program' 'DIR: fixture-project' \
+    normal '{"workspace":{"current_dir":"/nonexistent/fixture-project"}}'
 
+# The name is the one $(basename) gave, then $( ) of the truncation (#121).
+check_path() {
+    local path="$1" show_full="${2:-false}" max="${3:-12}" expected actual
+    expected=$(
+        # shellcheck source=modules/utils.sh
+        . "$PROJECT_ROOT/modules/utils.sh"
+        p=$path
+        if [ "$show_full" != true ]; then
+            case "$p" in (-*) p="./$p" ;; esac
+            p=$(/usr/bin/basename "$p")
+        fi
+        # echo swallows a name such as -n, which leaves nothing after the label.
+        if [ -z "$p" ]; then
+            p=--
+        elif [ "$max" -gt 0 ] && [ "${#p}" -gt "$max" ]; then
+            # In a capture of its own: Bash 3.2 has no negative length, and the
+            # name came out empty.
+            p=$(exec 2>/dev/null; echo "${p:0:$((max - 3))}...")
+        else
+            # shellcheck disable=SC2116 # What echo does to the name is the point.
+            p=$(echo "$p")
+        fi
+        printf '%s.' "Dir: $p"
+    )
+    actual=$(
+        # shellcheck source=modules/utils.sh
+        . "$PROJECT_ROOT/modules/utils.sh"
+        # shellcheck source=modules/directory.sh
+        . "$PROJECT_ROOT/modules/directory.sh"
+        DIRECTORY_STYLE=text DIRECTORY_MAX_LENGTH=$max DIRECTORY_SHOW_FULL_PATH=$show_full
+        printf '%s.' "$(module_directory "$path")"
+    )
+    assert_eq "directory name of $(printf '%q' "$path") (full path: $show_full, max: $max)" "$expected" "$actual"
+}
+for path in / // /// a a/ a// /a/b /a/b/ /a/b// . .. ./ -foo -foo/ -n -e a/-n - -- 'a b' '*' '~' \
+    $'x\n' $'x\n/' $'x\n\n' $'/\n' $'a/\n' $'a\nb' 'é/ñandú' 'a\b' \
+    /a/very-long-directory-name /a/exactly-12ch; do
+    check_path "$path"
+done
+for path in / a/ -n -e $'x\n' 'a\b' /a/very-long-directory-name; do
+    check_path "$path" true
+done
+
+# A limit too short for the dots, which a project config can set (#121).
+for max in 1 2 3 4; do
+    check_path /a/abcdefgh false "$max"
+    check_path /a/abcdefgh true "$max"
+done
 printf '\nResults: %s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]
