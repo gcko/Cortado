@@ -90,6 +90,7 @@ check_path() {
             # name came out empty.
             p=$(exec 2>/dev/null; echo "${p:0:$((max - 3))}...")
         else
+            # shellcheck disable=SC2116 # What echo does to the name is the point.
             p=$(echo "$p")
         fi
         printf '%s.' "Dir: $p"
