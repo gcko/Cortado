@@ -6,8 +6,8 @@ Windows is not supported. Cortado runs on macOS and Linux (including WSL).
 
 ## Report a bug or suggest a feature
 
-- **Bug:** open an issue with the [bug report form](issues/new?template=bug_report.yml). It asks for the `cortado version` output, your OS and terminal, and the `cortado doctor` output.
-- **Feature:** open an issue with the [feature request form](issues/new?template=feature_request.yml). Describe the problem first, then the change you would like.
+- **Bug:** open an issue with the [bug report form](https://github.com/gcko/Cortado/issues/new?template=bug_report.yml). It asks for the `cortado version` output, your OS and terminal, and the `cortado doctor` output.
+- **Feature:** open an issue with the [feature request form](https://github.com/gcko/Cortado/issues/new?template=feature_request.yml). Describe the problem first, then the change you would like.
 - **Security problem:** do not open a public issue. Follow [SECURITY.md](SECURITY.md).
 
 Search the existing issues first. A short, specific report with the steps to reproduce gets acted on fastest.
