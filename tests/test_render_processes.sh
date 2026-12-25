@@ -75,16 +75,24 @@ status=0
 out=$(calibrate_process_counter 2>&1) || status=$?
 assert_eq 'a sample below the known count fails the calibration' \
     '1|PIDs are not sequential here: 20 processes counted as 19' "$status|$out"
+# No exact sample is what a busy machine gives: it must not read as a budget.
+unmeasured='The machine is busy, or its process IDs are not sequential. No render was counted and no budget checked; run it again on a quiet machine.'
+never='Cannot calibrate the process counter: 20 processes were never counted exactly'
 fake 31017 22 4001
 status=0
 out=$(calibrate_process_counter 2>&1) || status=$?
 assert_eq 'no exact sample fails the calibration' \
-    '1|PIDs are not sequential here: 20 processes were never counted exactly (lowest 22)' "$status|$out"
+    "1|$never (lowest 22). $unmeasured" "$status|$out"
 fake -5
 status=0
 out=$(calibrate_process_counter 2>&1) || status=$?
 assert_eq 'only negative samples fail the calibration' \
-    '1|PIDs are not sequential here: 20 processes were never counted exactly (lowest none)' "$status|$out"
+    "1|$never (lowest none). $unmeasured" "$status|$out"
+# The whole check, with no calibration sample to succeed with.
+status=0
+out=$(PROCESS_CALIBRATION_SAMPLES=0 /bin/bash "$PROJECT_ROOT/tests/render_processes.sh" 2>&1) || status=$?
+assert_eq 'a check that cannot calibrate counts no render' \
+    "1|$never (lowest none). $unmeasured" "$status|$out"
 
 fake 55 -3 40 12
 status=0

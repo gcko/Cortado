@@ -143,8 +143,10 @@ calibrate_process_counter() {
         if [ -z "$lowest" ] || [ "$count" -lt "$lowest" ]; then lowest=$count; fi
         [ "$((SECONDS - started))" -lt "$PROCESS_SECONDS" ] || break
     done
-    printf 'PIDs are not sequential here: %d processes were never counted exactly (lowest %s)\n' \
+    printf 'Cannot calibrate the process counter: %d processes were never counted exactly (lowest %s). ' \
         "$expected" "${lowest:-none}" >&2
+    printf '%s %s\n' 'The machine is busy, or its process IDs are not sequential.' \
+        'No render was counted and no budget checked; run it again on a quiet machine.' >&2
     return 1
 }
 
