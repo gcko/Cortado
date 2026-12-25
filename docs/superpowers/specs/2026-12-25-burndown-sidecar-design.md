@@ -47,3 +47,12 @@ and the planning, delivery, reconciliation, cleanup and delegation references.
 
 Replay a slice of a past burndown with known owner corrections, with and without the reference, and
 compare what each finds.
+
+## Load control (added the same day)
+
+The owner asked for Compass's load control in place of the first draft's written rules (two jobs, CPU
+under 85%). `scripts/load.py` and `capped.sh` adapt it: three slots, admission on free memory, swap
+and a high load ceiling, pause and resume under critical memory, one full suite at a time, and a time
+cap that ends the whole process tree. Left out: Compass's run state, dispatcher and checkpoints,
+which serve its own workflow. Two choices are Cortado's own: a suite gets 80% of the cores alone and
+40% beside other jobs, and subagents, which are not processes, take a slot with `hold`.

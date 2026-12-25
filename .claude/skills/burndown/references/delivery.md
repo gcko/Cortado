@@ -100,20 +100,9 @@ confirmation, including when a plan authorizes its eventual merge.
 Read **AGENTS.md, "Parallel Work"** before starting a second builder, and hand its contention list to
 every one.
 
-- **Run at most two heavy jobs at once.** A heavy job is one build or fix round, one local gate, or
-  one whole review (its lenses and arbiter together). Queue the rest, however many groups are
-  independent. Before starting a second, check that total CPU is under 85% of the machine, and wait
-  while it is not. This prints it as a percentage:
-  `ps -A -o %cpu= | awk -v n="$(getconf _NPROCESSORS_ONLN)" '{s+=$1} END {printf "%d\n", s/n}'`
-- **Finish before starting.** A free slot goes first to a gate that is holding up a merge, then to a
-  fix round, then to a review, and only then to a new build.
-- **A third slot needs the owner's yes** and a monitor that takes that reading every minute. After
-  three readings in a row over 85, stop the newest job.
+- **Every job goes through [load control](load.md)**, which admits up to three at once when the machine
+  has room, queues the rest, and pauses work when memory runs out.
 - **Builders run only the touched test files** while iterating, and the full gate once.
-- **Stopping a job includes the processes it started.** After any stop or timeout, run
-  [stop a job](cleanup.md#stop-a-job) on its worktree. Commit or save the diff of a paused build
-  before resetting its worktree.
-
 - Groups sharing a contention file are serial. Independent groups may run in their own worktrees
   with their own subagents.
 - Every render and live session uses its own sandbox `CLAUDE_CONFIG_DIR`. The test suites sandbox

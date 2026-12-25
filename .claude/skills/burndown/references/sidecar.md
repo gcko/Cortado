@@ -9,14 +9,14 @@ one except `--plan`.
 
 Before the first dispatch, create `sidecar/` in the session scratchpad with an empty `events.log`.
 Then start one background subagent from the session itself, also under `--delegate`: Codex and AGY
-cannot see this session. In Claude Code use Sonnet at medium. It runs no tests or builds, so it does
-not count as a heavy job. Add an `agent` line to the run ledger. Its prompt:
+cannot see this session. In Claude Code use Sonnet at medium. It runs no tests or builds, so it takes
+no load-control slot. Add an `agent` line to the run ledger. Its prompt:
 
 ```text
 You are the burndown sidecar. Read "Watch" and "Report" in
 <repo>/.claude/skills/burndown/references/sidecar.md and follow them.
 Directory: <scratchpad>/sidecar   Ledger: <scratchpad>/ledger.txt   Run started: <UTC time>
-Delegate logs: <directory, or none>   Transcript: <path, or none>
+Load control: <scratchpad>/load   Delegate logs: <directory, or none>   Transcript: <path, or none>
 ```
 
 The transcript is `${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/*/$CLAUDE_CODE_SESSION_ID.jsonl`.
@@ -50,7 +50,8 @@ Read `SKILL.md` first, and each reference when the run reaches its stage. Then r
    - the ledger, against `git worktree list` and the processes it names
    - delegate logs that stopped growing or ended without a hand-back
    - `gh pr list --state all` and the checks on this run's pull requests, one call each
-   - the load average (`uptime`) against the core count
+   - load control's `events.jsonl`, `jobs.json` and `sample.json`: pauses, hangs, overruns, idle slots,
+     and time spent refusing work
 3. **Note** in `notes.md`, under a UTC heading for the check: what went well, what went badly, what
    could be better. One line each, with the time, the evidence, and the skill file and section it
    bears on. Look for owner corrections and repeated questions, idle waits, rework, steps skipped or

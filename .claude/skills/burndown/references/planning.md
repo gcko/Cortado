@@ -69,7 +69,7 @@ of two figures, not the sum of every group's time:
 
 - the longest chain of groups that must land in order
 - the total of all groups' walk, build, review, fix, gate and landing time, divided by the
-  [heavy-job cap](delivery.md#parallel-work)
+  three [load-control slots](load.md#start-a-job)
 
 Take stage times from this run's finished groups, else from the receipts and pull request times of
 the last burndown, else mark the figure as a guess. Time the local gate (the Pre-PR Checks) once,
@@ -120,7 +120,8 @@ recommend the step up.
 or independent, base), the repairs, the issues left out and why, the order, the estimate, and the
 model and effort per stage with what each recommendation rests on. With `--plan`, stop here.
 Otherwise wait for the caller's yes, unless they passed `--merge`, and for the model answers. Then
-do the repairs, reading each write back, and start the [sidecar](sidecar.md#start-it-orchestrator).
+do the repairs, reading each write back, and start [load control](load.md#start-and-follow) and the
+[sidecar](sidecar.md#start-it-orchestrator).
 
 ## 3. Understand each issue in the group
 

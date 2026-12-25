@@ -8,6 +8,10 @@ Patrick D. Stuart, which is distributed under the MIT License. Portions of
 this software derived from Barista remain subject to that license, whose
 notice is reproduced below as it requires.
 
+The burndown skill's load control (.claude/skills/burndown/scripts/load.py and
+capped.sh) is adapted from Compass (https://github.com/spacedock-dev/compass),
+Copyright 2026 Recce, licensed under the Apache License, Version 2.0.
+
 --------------------------------------------------------------------------------
 
 MIT License

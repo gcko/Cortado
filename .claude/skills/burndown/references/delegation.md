@@ -61,20 +61,19 @@ planning reference says, naming the exact slugs and efforts, with the recommenda
 
 - **Close stdin.** `codex exec` prints `Reading additional input from stdin...` and waits for EOF
   when stdin is an open pipe. Always end the command with `< /dev/null`.
-- **Bound every run.** macOS has no `timeout`: wrap each call in
-  `perl -e 'alarm shift; exec @ARGV' <seconds> ...`, about twice the stage's usual time, and run it
-  in the background so its exit wakes the orchestrator. The alarm ends only the CLI, so after a
-  timeout [stop the job's leftovers](cleanup.md#stop-a-job) too. The
-  [heavy-job cap](delivery.md#parallel-work) counts delegated runs.
+- **Start every run through [load control](load.md#start-a-job)**, as a background task. It admits or
+  queues the run, caps its time at `--minutes`, and ends everything the run started.
 - **Sandbox.** Cortado's suites need no network and no loopback port; they write only to `mktemp`
   directories. Start builders with `--sandbox workspace-write` and `-C <worktree>`. Fall back to
   `--sandbox danger-full-access` only if a suite fails on a sandbox denial, and then only inside the
   builder's own worktree, never the main checkout.
-- **Codex command shape.**
-  `codex exec -m <slug> -c model_reasoning_effort=<level> --sandbox workspace-write -C <worktree> -o <handback.md> "$(cat <prompt.md>)" < /dev/null > <log> 2>&1`.
+- **Codex command shape.** `$L` is defined in [load control](load.md). `run` closes stdin and writes
+  the output to `--log`:
+  `$L run --wait --name <job> --kind build --minutes <cap> --cwd <worktree> --log <log> -- codex exec -m <slug> -c model_reasoning_effort=<level> --sandbox workspace-write -C <worktree> -o <handback.md> "$(cat <prompt.md>)"`.
   `-o` writes the final message, which is the hand-back the orchestrator reads.
-- **AGY command shape.** `-p` consumes the very next token, so put the prompt straight after it:
-  `cd <worktree> && agy --model <variant> --dangerously-skip-permissions -p "$(cat <prompt.md>)" > <report.md>`.
+- **AGY command shape.** `-p` consumes the very next token, so put the prompt straight after it. The
+  report is its output, so `--log` is the report file:
+  `$L run --wait --name <job> --kind lens-agy --minutes <cap> --cwd <worktree> --log <report.md> -- agy --model <variant> --dangerously-skip-permissions -p "$(cat <prompt.md>)"`.
   `agy -p --model X ...` makes `--model` the prompt.
 - **No tracker, no Claude skills.** Neither CLI has this session's skills. Paste the issue's user
   value, evidence, scope and acceptance criteria into the prompt, plus the container's `Read before
@@ -84,7 +83,7 @@ planning reference says, naming the exact slugs and efforts, with the recommenda
 - **One prompt preamble, one task file per layer.** The preamble carries the repository rules a
   builder needs: read `AGENTS.md`; write the deep dive to a named analysis file first; failing test
   first; render in a sandbox `CLAUDE_CONFIG_DIR`, never the real `~/.claude`; run the Pre-PR Checks
-  from `AGENTS.md`; leave every change uncommitted in the worktree, new files included, and list them
+  from `AGENTS.md`, with every full suite through the [suite lock](load.md#run-a-suite); leave every change uncommitted in the worktree, new files included, and list them
   in the hand-back; no push, no pull request, no rebase; never touch `VERSION`; the
   contention list from **AGENTS.md, "Parallel Work"**. The task file carries the issue text and the
   layer's contract notes. Namespace every scratch file per layer.

@@ -59,6 +59,7 @@ burndown "v2.1 statusline accuracy" --delegate
 | An approved group is ready to build | [Delivery, steps 4-5](references/delivery.md) | TDD, render walks, reviews, stacks, the local gate, merges, parallel work |
 | After each landing and at closeout | [Reconciliation, steps 6-7](references/reconciliation.md) | Receipts, discoveries, replanning, completion |
 | Run start (the ledger), closeout, and any stop | [Cleanup pass](references/cleanup.md) | The run ledger, this run's teardown, the census of older leftovers, the cleanup questions |
+| Before the first dispatch, and until closeout | [Load control](references/load.md) | Job slots, the machine watcher, pausing, the suite lock, stopping jobs |
 | After plan approval, closeout, and any stop | [Sidecar](references/sidecar.md) | The background agent that watches the run, its report, and the skill issues it suggests |
 | `--delegate`, from planning on | [Delegation mode](references/delegation.md) | Who runs each stage, live model choice, Codex and AGY dispatch mechanics |
 
