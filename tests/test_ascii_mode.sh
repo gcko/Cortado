@@ -363,10 +363,10 @@ SEED=
 state time 'date and time' 'DATE: ' ''
 state time 'compact' 'TIME: ' '' '' 'DISPLAY_MODE="compact"'
 
-state battery 'charging' 'BAT: 73% CHG' ''
+state battery 'charging' 'BAT: 73% AC' ''
 state battery 'low, on battery power' '=LOW: 15%' batt-low
 state battery 'critical, on battery power' '=CRIT: 5%' batt-crit
-state battery 'charging without a number' 'BAT: CHG' '' '' 'BATTERY_SHOW_PERCENTAGE="false"'
+state battery 'charging without a number' 'BAT: AC' '' '' 'BATTERY_SHOW_PERCENTAGE="false"'
 state battery 'no reading' 'BAT: --' batt-gone
 
 state cpu 'reading' 'CPU: 25% [OK]' ''
@@ -487,7 +487,7 @@ printf '%s\n' 'COLOR_THEME="monochrome"' > "$TEST_BASE/ascii-project/.cortado.co
 sb=$(new_sandbox) || exit 1
 out=$(render "$sb" dev "$(PAYLOAD_DIR="$TEST_BASE/ascii-project" payload "$(ctx 150000)")" \
     'MODULE_ORDER="context,project,battery"' 'LAYOUT_MODE="none"')
-assert_contains 'a project theme renders ASCII marks' '(10k->compact) | Node.js (dev) | BAT: 73% CHG' "$out"
+assert_contains 'a project theme renders ASCII marks' '(10k->compact) | Node.js (dev) | BAT: 73% AC' "$out"
 assert_ascii 'a project monochrome theme' "$out"
 
 # Text that is data, and glyphs the user chose, are printed as they are.

@@ -23,7 +23,7 @@
 #   BATTERY_SHOW_CHARGING     - Show the plugged-in mark (default: true)
 #   BATTERY_CHARGING_ICON     - Mark while plugged in, whether or not the battery
 #                               is filling; never on battery power
-#                               (default: ⚡; CHG with USE_ICONS=false)
+#                               (default: ⚡; AC with USE_ICONS=false)
 #   BATTERY_LOW_ICON          - Icon when low (default: 🪫)
 #   BATTERY_CRITICAL_ICON     - Icon when critical (default: 🔴)
 #   BATTERY_LOW_THRESHOLD     - Low battery threshold (default: 20)
@@ -35,7 +35,7 @@ module_battery() {
     local icon="${BATTERY_ICON:-🔋}"
     local show_charging="${BATTERY_SHOW_CHARGING:-true}"
     local charging_icon
-    ascii_glyph_reply "${BATTERY_CHARGING_ICON:-⚡}" "⚡" "CHG"; charging_icon=$REPLY
+    ascii_glyph_reply "${BATTERY_CHARGING_ICON:-⚡}" "⚡" "AC"; charging_icon=$REPLY
     local low_icon="${BATTERY_LOW_ICON:-🪫}"
     local critical_icon="${BATTERY_CRITICAL_ICON:-🔴}"
     # Thresholds may come from an untrusted project .cortado.conf and feed the integer

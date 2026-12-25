@@ -131,7 +131,7 @@ With `USE_ICONS="false"` or the `monochrome` theme, the line is ASCII apart from
 | `(78k→⚡)` | `(78k->compact)` |
 | Git `●` and `✓` | `*` and `S` (`+` stays) |
 | `🚀` and `🔨` after the project type | `(dev)` and `(build)` |
-| `🔋 100% ⚡` | `BAT: 100% CHG` |
+| `🔋 100% ⚡` | `BAT: 100% AC` |
 | `⚡12ktpm` | `12ktpm` |
 | `✦ On · high` | `THINK: On (high)` |
 | `62°C` | `62C` |
@@ -139,7 +139,7 @@ With `USE_ICONS="false"` or the `monochrome` theme, the line is ASCII apart from
 
 The weather condition reads `clear`, `partly cloudy`, `cloudy`, `fog`, `rain`, `light rain`, `heavy snow`, `light snow` or `storm`, and `--` for any other symbol.
 
-The battery's `⚡`, or `CHG`, means plugged in, whether or not the battery is filling. On battery power there is no mark.
+The battery's `⚡`, or `AC`, means plugged in, whether or not the battery is filling. On battery power there is no mark.
 
 Text that is yours or your system's is printed as it is: folder, branch, model and network names, your `SEPARATOR`, labels and date formats, and month or AM/PM names from your locale. For the marks in the table and the status marks, Cortado replaces only the value it ships: a glyph you changed, such as `GIT_SYMBOL_STAGED="✔"`, is kept, but a setting equal to the shipped glyph is replaced (`STATUS_GREEN="🟢"` prints `[OK]`). The icon in front of a segment, such as `DIRECTORY_ICON` or `MODEL_THINKING_ICON`, is always replaced by its label. With `STATUS_STYLE` `ascii` or `dots`, which includes the `monochrome` theme, the status labels are used whatever `STATUS_GREEN` and its siblings hold.
 
