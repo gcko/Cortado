@@ -31,10 +31,11 @@ new_home() {
     runtime="$cfg/cortado/cortado.sh"
 }
 
-# install [flag] [PATH]: run the installer in the sandbox; out holds its output.
+# install [flag] [PATH] [SHELL]: run the installer in the sandbox; out holds its output.
 install() {
     out=$(HOME="$home" CLAUDE_CONFIG_DIR="$cfg" CACHE_DIR="$cfg/cortado-cache" PATH="${2:-$BASE_PATH}" \
-        /bin/bash "$REPO_ROOT/install.sh" "${1:---minimal}" --skip-update-check --no-color --no-emoji 2>&1 < /dev/null)
+        SHELL="${3-/bin/bash}" \
+        /bin/bash "${INSTALLER:-$REPO_ROOT/install.sh}" "${1:---minimal}" --skip-update-check --no-color --no-emoji 2>&1 < /dev/null)
     install_status=$?
 }
 
@@ -327,6 +328,104 @@ rm -f "$cmd"
 uninstall
 assert_eq 'uninstall with no command completes' 0 "$uninstall_status"
 assert_not_contains 'uninstall with no command does not mention one' 'cortado command' "$out"
+
+# --- a literal ~ in a PATH entry ------------------------------------------------
+# bash expands it when it looks a command up; zsh and dash do not.
+LITERAL_NOTE='A PATH entry written with a literal ~ is not searched by every shell (zsh and dash skip it)'
+for entry in '~/.local/bin' '~/.local/bin/'; do
+    new_home
+    install --minimal "$entry:$BASE_PATH" /bin/bash
+    assert_eq "bash with a literal $entry on the PATH: the install completes" 0 "$install_status"
+    assert_not_contains "bash with a literal $entry on the PATH: no PATH hint" 'is not on your PATH' "$out"
+    assert_contains "bash with a literal $entry on the PATH: the final message runs cortado config" \
+        'Or run:   cortado config' "$out"
+done
+for shell in /bin/zsh /bin/dash /opt/bin/rbash ''; do
+    new_home
+    install --minimal "~/.local/bin:$BASE_PATH" "$shell"
+    assert_contains "SHELL='$shell' with a literal entry: the PATH hint is shown" "$bin is not on your PATH" "$out"
+    assert_contains "SHELL='$shell' with a literal entry: the hint says why" "$LITERAL_NOTE" "$out"
+    assert_contains "SHELL='$shell' with a literal entry: the final message uses the full path" \
+        "Or run:   $(printf '%s' "$runtime" | jq -Rr @sh) config" "$out"
+done
+# An absolute entry beside the literal one is enough for any shell.
+new_home
+install --minimal "~/.local/bin:$bin:$BASE_PATH" /bin/zsh
+assert_not_contains 'zsh with an absolute entry too: no PATH hint' 'is not on your PATH' "$out"
+# Another directory under ~, or a name that only starts like one, is not ~/.local/bin.
+for entry in '~/bin' '~.local/bin' '~'; do
+    new_home
+    install --minimal "$entry:$BASE_PATH" /bin/bash
+    assert_contains "a literal $entry is not ~/.local/bin" "$bin is not on your PATH" "$out"
+    assert_not_contains "a literal $entry gets no note about ~" "$LITERAL_NOTE" "$out"
+done
+
+# --- messages print paths verbatim ----------------------------------------------
+# A backslash sequence in a path must not be read as an escape: \c cuts an
+# echo -e message there, \t and \n break it apart.
+new_home
+home="$root/a\chome\there"
+cfg="$root/a\nconfig\cdir"
+mkdir -p "$home" || exit 1
+bin="$home/.local/bin" cmd="$home/.local/bin/cortado" runtime="$cfg/cortado/cortado.sh"
+install --minimal
+assert_eq 'backslashes in HOME and the config directory: the install completes' 0 "$install_status"
+assert_contains 'print_success keeps the whole command path' "Created the cortado command: $cmd" "$out"
+assert_contains 'print_success keeps the whole runtime path' "Copied statusline files to $cfg/cortado" "$out"
+assert_contains 'print_warning keeps the whole directory path' \
+    "$bin is not on your PATH. To run cortado by name, add this line, then open a new terminal:" "$out"
+
+new_home
+cfg="$root/a\cconfig"
+mkdir -p "$cfg" && printf 'x\n' > "$cfg/cortado" || exit 1
+install --minimal
+assert_eq 'a file at the runtime directory stops the install' 1 "$install_status"
+assert_contains 'print_error keeps the whole path' "Expected a directory at $cfg/cortado" "$out"
+
+# The previous statusline, the old files and the restore command are paths too.
+new_home
+cfg="$root/a\cconfig"
+source_copy="$root/so\curce"
+mkdir -p "$cfg" "$source_copy" || exit 1
+cp -R "$REPO_ROOT/install.sh" "$REPO_ROOT/cortado.sh" "$REPO_ROOT/cortado.conf" "$REPO_ROOT/VERSION" \
+    "$REPO_ROOT/lib" "$REPO_ROOT/modules" "$source_copy/" || exit 1
+previous='/opt/old\ctool/line.sh \there'
+jq -n --arg c "$previous" '{statusLine:{type:"command",command:$c}}' > "$cfg/settings.json" || exit 1
+printf '#!/bin/sh\n' > "$cfg/cortado.sh" || exit 1
+INSTALLER="$source_copy/install.sh"
+install --minimal
+INSTALLER=
+assert_eq 'install over a previous statusline with backslashes completes' 0 "$install_status"
+assert_contains 'the previous command is shown whole' "Current command: $previous" "$out"
+assert_contains 'the existing files are shown whole' "Existing files: $cfg/cortado.sh (single file)" "$out"
+assert_contains 'the restore command is shown whole' "To restore it, run: $source_copy/install.sh --uninstall" "$out"
+
+# Every print function, sourced from the installer. No print_info or print_header
+# caller passes a path today, so these two are only checked here.
+for fn in print_info print_success print_warning print_error print_header; do
+    printed=$(
+        set -- --no-color --no-emoji
+        # shellcheck source=install.sh
+        . "$REPO_ROOT/install.sh"
+        "$fn" 'a\cb\tc\nd\\e %s'
+    )
+    assert_contains "$fn prints backslashes and percent signs as they are" 'a\cb\tc\nd\\e %s' "$printed"
+done
+
+# The colour variables hold escapes as text, which still become real colours.
+for fn in print_info:BLUE print_success:GREEN print_warning:YELLOW print_error:RED print_header:CYAN; do
+    printed=$(
+        set --
+        # shellcheck source=install.sh
+        . "$REPO_ROOT/install.sh"
+        printf -v "${fn#*:}" '%s' '\033[7m'
+        NC='\033[0m'
+        "${fn%:*}" 'a\cb'
+    )
+    assert_contains "${fn%:*} still colours its output" $'\033[7m' "$printed"
+    assert_contains "${fn%:*} still ends the colour" $'\033[0m' "$printed"
+    assert_contains "${fn%:*} keeps the text verbatim beside the colour" 'a\cb' "$printed"
+done
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

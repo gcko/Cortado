@@ -27,7 +27,7 @@ Cortado/
 │   ├── config-data.sh       # The one KEY=VALUE parser, typed keys and config policies
 │   ├── config-permissions.sh # Ownership and mode checks for configs and user modules
 │   ├── module-registry.sh    # Header discovery for renderer and catalogs
-│   ├── platform.sh          # CORTADO_OS and the BSD/GNU stat and date helpers
+│   ├── platform.sh          # CORTADO_OS, the BSD/GNU stat and date helpers, and what the login shell finds on PATH
 │   └── semver.sh            # Version comparison for installer and update module
 ├── modules/
 │   ├── utils.sh        # Shared utility functions (MUST load first)
