@@ -19,8 +19,8 @@
 # Linux: set both from the Ubuntu CI step, which prints them.
 PROCESS_BUDGET_DARWIN_DEFAULT=39
 PROCESS_BUDGET_DARWIN_BARE=33
-PROCESS_BUDGET_LINUX_DEFAULT=
-PROCESS_BUDGET_LINUX_BARE=
+PROCESS_BUDGET_LINUX_DEFAULT=32
+PROCESS_BUDGET_LINUX_BARE=26
 
 PROCESS_CALIBRATION=20
 # A series stops at either limit, so a failing step stays under a minute.
