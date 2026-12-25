@@ -17,6 +17,12 @@ safe_int_reply() {
     esac
 }
 
+# Make REPLY what $( ) captured from a function that echoed it: echo takes a
+# word such as -n as an option, and $( ) drops trailing newlines.
+echo_reply() {
+    case "$REPLY" in -*|*\\*|*$'\n') REPLY=$(echo "$REPLY") ;; esac
+}
+
 safe_int() {
     safe_int_reply "$@"
     echo "$REPLY"

@@ -110,7 +110,8 @@ _atomic_write_file() {
         staging=$(mktemp "${target}.XXXXXX" 2>/dev/null) || return 1
         trap 'rm -f -- "$staging" 2>/dev/null' EXIT
         trap 'exit 143' TERM
-        "$@" >| "$staging" && mv -f -- "$staging" "$target"
+        # Once renamed there is no staging file left to remove.
+        "$@" >| "$staging" && mv -f -- "$staging" "$target" && trap - EXIT
     ) 2>/dev/null
 }
 
@@ -130,9 +131,13 @@ cache_set() {
     init_cache
 
     local cache_file="$CACHE_DIR/${key}"
-    local cache_dirname
-    cache_dirname=$(dirname "$cache_file")
-    mkdir -p "$cache_dirname" 2>/dev/null
+    # init_cache made the directory of a flat key.
+    case "$key" in
+        */*)
+            local cache_dirname
+            cache_dirname=$(dirname "$cache_file")
+            mkdir -p "$cache_dirname" 2>/dev/null ;;
+    esac
     _atomic_write_file "$cache_file" printf '%s\n' "$value"
 }
 
@@ -954,17 +959,22 @@ ascii_glyph_reply() {
 
 # Truncate string to max length
 # Usage: truncate_string <string> <max_length>
-truncate_string() {
+truncate_string_reply() {
     local str="$1"
     local max_len
     safe_int_reply "$2" 0; max_len=$REPLY
 
     if [ "$max_len" -gt 0 ] && [ ${#str} -gt "$max_len" ]; then
         local truncated="${str:0:$((max_len-3))}"
-        echo "${truncated}..."
+        REPLY="${truncated}..."
     else
-        echo "$str"
+        REPLY=$str
     fi
+}
+
+truncate_string() {
+    truncate_string_reply "$@"
+    echo "$REPLY"
 }
 
 # =============================================================================
