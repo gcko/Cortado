@@ -67,6 +67,10 @@ setup_colors() {
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # Without its libraries the installer cannot compare versions or list modules,
 # so stop rather than report a result it never checked.
+# This part stays in install.sh: it must work when lib/ is missing or broken.
+# Every library is loaded here, before anything runs, because an update replaces
+# these files while the installer is running. New ones go directly in lib/: the
+# updaters of released versions copy lib/*.sh and no directory below it.
 _installer_lib_missing() {
     printf 'Cortado installer: cannot load %s. Run install.sh from a complete Cortado checkout or release.\n' \
         "$1" >&2

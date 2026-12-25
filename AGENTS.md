@@ -26,6 +26,10 @@ Cortado/
 │   ├── doctor.sh            # `cortado doctor`: read-only install check, no network, writes nothing
 │   ├── config-data.sh       # The one KEY=VALUE parser, typed keys and config policies
 │   ├── config-permissions.sh # Ownership and mode checks for configs and user modules
+│   ├── install-command.sh   # Installer only: creates and removes the `cortado` command
+│   ├── install-migration.sh # Installer only: copies a Barista config to cortado.conf
+│   ├── install-statusline.sh # Installer only: backs up, writes, restores and removes the statusLine
+│   ├── install-update.sh    # Installer only: release check, verified download, update of the installed copy
 │   ├── module-registry.sh    # Header discovery for renderer and catalogs
 │   ├── platform.sh          # CORTADO_OS, the BSD/GNU stat and date helpers, and what the login shell finds on PATH
 │   └── semver.sh            # Version comparison for installer and update module
