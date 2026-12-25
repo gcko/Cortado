@@ -12,8 +12,8 @@ a diff-and-reconcile pass, not a rewrite.
 ## Hard boundaries
 
 - **Never change behaviour.** No code line, no config value, no default. In `cortado.conf` and in
-  `modules/*.sh` only lines that start with `#` may change: `cortado.conf` is sourced as bash by
-  every install, so a stray edit there runs on every statusline render. If a doc is right and the
+  `modules/*.sh` only lines that start with `#` may change: every install reads
+  `cortado.conf`, so a stray edit there changes every statusline render. If a doc is right and the
   code is wrong, report it; do not fix it here.
 - **Never touch the version.** `VERSION`, the README badge, the README footer, the "What's New"
   heading, the `CHANGELOG.md` headings and the assertion in `tests/test_config_cli.sh` belong to

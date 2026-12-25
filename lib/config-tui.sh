@@ -573,10 +573,12 @@ _cfg_show() {
     elif [[ ! -e "$path" && ! -L "$path" ]]; then
         echo "(file does not exist yet — defaults will be used until saved)"
     fi
-    # A refused file is never sourced, opt-in or not.
-    if [ "$scope" = "global" ] && [ "${_CORTADO_CONF_ALLOW_BASH:-false}" = true ] &&
-        [ "$_CFG_GLOBAL_CONFIG_REFUSED" != true ]; then
-        echo "CORTADO_CONF_ALLOW_BASH=1: this file is sourced as Bash."
+    if [ "$scope" = "global" ] && [ "${_CORTADO_CONF_ALLOW_BASH:-false}" = true ]; then
+        # A refused or missing file is never sourced, opt-in or not.
+        if [ "$_CFG_GLOBAL_CONFIG_REFUSED" != true ] && [ -e "$path" ]; then
+            echo "CORTADO_CONF_ALLOW_BASH=1: this file is sourced as Bash."
+        fi
+        echo "${_CORTADO_CONF_BASH_DEPRECATED:-}"
     fi
     if [ "$scope" = "global" ] && [ "${CONFIG_UNREAD[0]+set}" ]; then
         echo ""
