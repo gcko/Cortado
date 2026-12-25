@@ -122,7 +122,7 @@ The installer and `cortado config` set these for you:
 
 ## Themes
 
-Set one with `cortado config --set COLOR_THEME=minimal`, or in the menu. Here is one session under each, first healthy, then close to its limits, then before Claude Code has sent any readings.
+Set one with `cortado config --set COLOR_THEME=minimal`, or in the menu, and go back with `cortado config --set COLOR_THEME=default`. Here is one session under each, first healthy, then close to its limits, then before Claude Code has sent any readings.
 
 `default` uses standard emoji:
 
