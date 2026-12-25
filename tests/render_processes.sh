@@ -17,8 +17,8 @@
 # The lowest counts measured, with no slack. Lower them when a change saves
 # processes. An empty budget fails and prints what to put here.
 # Linux: set both from the Ubuntu CI step, which prints them.
-PROCESS_BUDGET_DARWIN_DEFAULT=41
-PROCESS_BUDGET_DARWIN_BARE=35
+PROCESS_BUDGET_DARWIN_DEFAULT=39
+PROCESS_BUDGET_DARWIN_BARE=33
 PROCESS_BUDGET_LINUX_DEFAULT=
 PROCESS_BUDGET_LINUX_BARE=
 
