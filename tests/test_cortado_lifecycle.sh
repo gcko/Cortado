@@ -1000,6 +1000,9 @@ for answers in '1\ny\n' '2\n'; do
     assert_eq "a line that could not be classified is kept (${answers%%\\*})" "$mine" "$(statusline "$settings")"
     assert_contains "and the backup is named (${answers%%\\*})" "$manifest" "$out"
 done
+SAVED=null backed_up_case "{\"statusLine\":$mine}"
+RUN_PATH="$TEST_BASE/jq-bin:$BASE_PATH" restore
+assert_eq 'a line that could not be classified is kept with no saved line' "$mine" "$(statusline "$settings")"
 
 # A linked settings.json: the line in the file it leads to decides.
 backed_up_case '{}'
