@@ -1,7 +1,8 @@
 #!/bin/bash
 # ABOUTME: The installer end to end, run only as a user runs it: install.sh --defaults,
 # ABOUTME: a render through the statusLine it wrote, an update to a fake release and an
-# ABOUTME: uninstall, all in a sandbox HOME. Only curl is replaced; no network.
+# ABOUTME: uninstall, all in a sandbox HOME. Also an upgrade from the newest published
+# ABOUTME: release, read from its Git tag. Only curl is replaced; no network.
 # ABOUTME: Run with: /bin/bash tests/test_install_e2e.sh
 
 umask 022
@@ -343,6 +344,56 @@ assert_release_code 'clone: the checkout holds the release' "$source_dir"
 assert_release_code 'clone: the installed copy holds the release' "$cfg/cortado"
 assert_line 'clone: after the update'
 assert_only_release_requests 'clone'
+
+# ==============================================================================
+echo "=== a user on the newest published release: its own updater installs this tree ==="
+# The updates above run this tree's installer. A user's update runs the installer
+# they already have, and the released ones copy lib/*.sh and nothing below it.
+# describe names only tags in this history; a clone may hold unrelated ones.
+published=$(git -C "$REPO_ROOT" describe --tags --abbrev=0 --match 'v[0-9]*' HEAD 2>/dev/null)
+if [ -n "$published" ]; then
+    new_user upgraded .claude
+    source_dir="$user/published"
+    mkdir "$source_dir" "$cfg" &&
+        git -C "$REPO_ROOT" archive --format=tar "$published" | tar -xf - -C "$source_dir" || exit 1
+    printf '%s\n' "${published#v}" > "$user/latest"
+    printf '%s\n' '{"model": "opus", "statusLine": {"type": "command", "command": "my-own-line"}}' > "$cfg/settings.json"
+    jq -S . "$cfg/settings.json" > "$user/settings.before"
+
+    run "$source_dir/install.sh" --defaults
+    assert_eq "upgrade: the $published installer exits 0" 0 "$status"
+    assert_empty "upgrade: the installed copy is $published's own code" \
+        "$(for part in cortado.sh install.sh VERSION lib modules; do
+            diff -rq "$source_dir/$part" "$cfg/cortado/$part" 2>&1
+        done)"
+
+    printf '%s\n' "$NEW_VERSION" > "$user/latest"
+    run "$home/.local/bin/cortado" update
+    assert_eq "upgrade: $published's cortado update exits 0" 0 "$status"
+    assert_not_contains 'upgrade: the new installer finds its libraries' "cannot load" "$out"
+    assert_contains 'upgrade: the new installer finishes the update' "Already up to date ($NEW_VERSION)" "$out"
+    assert_release_code 'upgrade: the installed copy holds the whole release' "$cfg/cortado"
+    assert_line 'upgrade: after the update'
+
+    run /usr/bin/env PATH="$home/.local/bin:$shim:/usr/bin:/bin" cortado doctor
+    assert_eq 'upgrade: cortado doctor exits 0' 0 "$status"
+    assert_contains 'upgrade: cortado doctor finds nothing wrong' " checks passed." "$out"
+
+    out=$(printf '1\ny\n' | as_user "$home/.local/bin/cortado" uninstall)
+    status=$?
+    assert_eq 'upgrade: cortado uninstall exits 0' 0 "$status"
+    assert_eq "upgrade: cortado uninstall restores the statusLine from before $published" \
+        "$(cat "$user/settings.before")" "$(jq -S . "$cfg/settings.json")"
+    assert_eq 'upgrade: cortado uninstall leaves only settings.json' "settings.json " "$(listing "$cfg")"
+    assert_empty 'upgrade: cortado uninstall removes the cortado command' "$(listing "$home/.local/bin")"
+    assert_empty 'upgrade: no temporary files stay' "$(listing "$user/tmp")"
+    assert_only_release_requests 'upgrade'
+elif [ -n "${CI:-}" ]; then
+    # CI checks out the full history with its tags, so a missing one is a mistake.
+    fail 'upgrade: no release tag in this checkout to upgrade from'
+else
+    echo "  SKIP: no release tag in this checkout to upgrade from (git fetch --tags)"
+fi
 
 printf '\nResults: %s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]
