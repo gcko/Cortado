@@ -6,6 +6,9 @@
 
 umask 022
 export LC_ALL=C
+# A caller's GIT_DIR or the like (a hook, rebase -x) would send the fixture's
+# commits into the caller's repository.
+unset ${!GIT_@}
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # shellcheck source=tests/lib/assert.sh
 . "$REPO_ROOT/tests/lib/assert.sh" indented
@@ -28,21 +31,32 @@ copy_tree() {
             "$REPO_ROOT/VERSION" "$REPO_ROOT/lib" "$REPO_ROOT/modules" "$1/"
 }
 
-# --- the fake release: this tree as $NEW_VERSION, with one file of its own ----
+# --- the fake release: this tree as $NEW_VERSION. Every shipped file differs from
+# this tree's, so an update that leaves old code behind shows. ----------------
 release="$TEST_BASE/release"
 package="$TEST_BASE/package"
 copy_tree "$package" || exit 1
-printf '%s\n' "$NEW_VERSION" > "$package/VERSION"
-printf '# only in release %s\n' "$NEW_VERSION" > "$package/$MARKER"
 mkdir "$release" || exit 1
 package_git() {
     GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git -C "$package" \
         -c user.name=Fixture -c user.email=fixture@example.invalid \
         -c commit.gpgsign=false -c core.hooksPath=/dev/null "$@"
 }
+# A user's clone is taken at this version, before the release exists.
+clone="$TEST_BASE/clone"
 package_git init -q --template= &&
     package_git add -A &&
+    package_git commit -qm installed &&
+    package_git tag "v$OLD_VERSION" &&
+    package_git clone -q "$package" "$clone" || exit 1
+for part in "$package/cortado.sh" "$package/install.sh" "$package"/lib/*.sh "$package"/modules/*.sh; do
+    printf '\n# release %s\n' "$NEW_VERSION" >> "$part"
+done
+printf '%s\n' "$NEW_VERSION" > "$package/VERSION"
+printf '# only in release %s\n' "$NEW_VERSION" > "$package/$MARKER"
+package_git add -A &&
     package_git commit -qm release &&
+    package_git tag "v$NEW_VERSION" &&
     package_git archive --format=zip --prefix="Cortado-$NEW_VERSION/" -o "$release/good.zip" HEAD || exit 1
 if command -v sha256sum >/dev/null 2>&1; then
     digest=$(sha256sum < "$release/good.zip")
@@ -69,6 +83,9 @@ while [ "$#" -gt 0 ]; do
     shift
 done
 printf '%s\n' "$url" >> "$REQUEST_LOG"
+# An update that restarts itself forever stops being answered, so the run fails
+# instead of hanging. One sandbox user makes far fewer requests than this.
+[ "$(grep -c . "$REQUEST_LOG")" -le 40 ] || exit 7
 case "$url" in
     "$API") printf '{"tag_name":"v%s"}\n200\n' "$(cat "$LATEST")" ;;
     "$DOWNLOAD/SHA256SUMS") cat "$SUMS" > "$output" ;;
@@ -98,13 +115,13 @@ as_user() {
     (cd "$user" && env -i HOME="$home" CLAUDE_CONFIG_DIR="$cfg" CACHE_DIR="$cfg/cortado-cache" \
         TMPDIR="$user/tmp" PATH="$shim:/usr/bin:/bin:/usr/sbin:/sbin" LC_ALL=C \
         REQUEST_LOG="$request_log" LATEST="$user/latest" API="$API" DOWNLOAD="$DOWNLOAD" \
-        ARCHIVE="$ARCHIVE" SUMS="$sums" ZIP="$release/good.zip" "$@" 2>&1)
+        ARCHIVE="$ARCHIVE" SUMS="$sums" ZIP="$release/good.zip" GIT_CONFIG_NOSYSTEM=1 "$@" 2>&1)
 }
 
-# run <command...>: as_user, keeping its output and status. Answers come from
-# stdin, so a prompt that is not expected reads end of file.
+# run <command...>: as_user, keeping its output and status. A prompt that is
+# not expected reads end of file.
 run() {
-    out=$(as_user "$@")
+    out=$(as_user "$@" < /dev/null)
     status=$?
 }
 
@@ -158,6 +175,14 @@ fingerprint() {
     done
 }
 
+# The installed (or source) tree at $2 holds the release's code, file for file.
+assert_release_code() {
+    local part
+    assert_empty "$1" "$(for part in cortado.sh install.sh VERSION lib modules; do
+        diff -rq "$package/$part" "$2/$part" 2>&1
+    done)"
+}
+
 version_of() {
     tr -d '[:space:]' < "$1/VERSION" 2>/dev/null
 }
@@ -169,12 +194,17 @@ managed_command() {
 # ==============================================================================
 echo "=== an existing user: install, update, uninstall with restore ==="
 new_user existing .claude
-mkdir -p "$cfg/cortado-modules" || exit 1
+mkdir -p "$cfg/cortado-modules" "$cfg/cortado" || exit 1
 cat > "$cfg/settings.json" <<'JSON'
 {"model": "opus", "permissions": {"allow": ["Bash(ls:*)"]},
- "statusLine": {"type": "command", "command": "~/.claude/my-line.sh", "padding": 1}}
+ "statusLine": {"type": "command", "command": "~/.claude/cortado.sh", "padding": 1}}
 JSON
-printf '%s\n' '#!/bin/sh' 'echo mine' > "$cfg/my-line.sh"
+# An older, hand-made install: a single file and a directory with the user's notes.
+printf '%s\n' '#!/bin/sh' 'echo older single file' > "$cfg/cortado.sh"
+printf '%s\n' '#!/bin/sh' 'echo older directory' > "$cfg/cortado/cortado.sh"
+printf '%s\n' 'my notes' > "$cfg/cortado/notes"
+chmod +x "$cfg/cortado.sh" "$cfg/cortado/cortado.sh"
+older=$(fingerprint "$cfg/cortado.sh" "$cfg/cortado")
 printf '%s\n' 'SEPARATOR=" ~~ "' > "$cfg/cortado.conf"
 printf '%s\n' '# my module' > "$cfg/cortado-modules/mine.sh"
 jq -S . "$cfg/settings.json" > "$user/settings.before"
@@ -192,6 +222,25 @@ assert_eq '--defaults creates the cortado command' "$cfg/cortado/cortado.sh" "$(
 assert_eq "--defaults leaves the user's own config alone" "$(cat "$user/user.conf")" "$(cat "$cfg/cortado.conf")"
 assert_line 'after the install'
 assert_contains "after the install: the user's own config applies" " ~~ " "$line"
+
+run /usr/bin/env PATH="$home/.local/bin:$shim:/usr/bin:/bin" cortado doctor
+assert_eq 'cortado doctor passes on the installed copy' 0 "$status"
+assert_contains 'cortado doctor says the statusLine runs this copy' "statusLine: runs this copy" "$out"
+assert_contains 'cortado doctor draws a sample line' "render: this copy draws a sample statusline" "$out"
+run "$home/.local/bin/cortado" config --show
+assert_eq 'cortado config --show exits 0' 0 "$status"
+assert_contains "cortado config --show reads the user's config file" "Config file: $cfg/cortado.conf" "$out"
+assert_contains "cortado config --show shows the user's setting" 'SEPARATOR=" ~~ "' "$out"
+
+# --- a reinstall that fails changes nothing ----------------------------------
+copy_tree "$user/broken" || exit 1
+printf '%s\n' '#!/bin/bash' 'exit 3' > "$user/broken/cortado.sh"
+before=$(fingerprint "$home")
+run "$user/broken/install.sh" --defaults
+assert_eq 'a failing install exits 1' 1 "$status"
+assert_contains 'a failing install says settings are untouched' "Installation aborted. Settings not modified." "$out"
+assert_eq 'a failing install changes nothing, the restore point included' "$before" "$(fingerprint "$home")"
+assert_empty 'a failing install leaves no temporary files' "$(listing "$user/tmp")"
 
 # A setting the user adds to the installed config must come through the update.
 printf '%s\n' '# kept by the user' >> "$cfg/cortado/cortado.conf"
@@ -226,6 +275,8 @@ assert_eq "--update keeps the user's own config" "$(cat "$user/user.conf")" "$(c
 assert_eq "--update keeps the user's module" '# my module' "$(cat "$cfg/cortado-modules/mine.sh")"
 assert_eq '--update keeps the other settings' "$(jq -S 'del(.statusLine)' "$user/settings.before")" \
     "$(jq -S 'del(.statusLine)' "$cfg/settings.json")"
+assert_release_code '--update leaves no old code in the installed copy' "$cfg/cortado"
+assert_release_code '--update leaves no old code in the source tree' "$source_dir"
 assert_line 'after the update'
 assert_contains "after the update: the user's own config applies" " ~~ " "$line"
 
@@ -237,7 +288,9 @@ assert_contains '--uninstall says it finished' "Uninstall complete!" "$out"
 assert_eq '--uninstall puts settings.json back as it was' "$(cat "$user/settings.before")" \
     "$(jq -S . "$cfg/settings.json")"
 assert_eq '--uninstall leaves only what the user had' \
-    "cortado-modules cortado.conf my-line.sh settings.json " "$(listing "$cfg")"
+    "cortado cortado-modules cortado.conf cortado.sh settings.json " "$(listing "$cfg")"
+assert_eq '--uninstall restores the older install, file for file' "$older" \
+    "$(fingerprint "$cfg/cortado.sh" "$cfg/cortado")"
 assert_eq "--uninstall keeps the user's own config" "$(cat "$user/user.conf")" "$(cat "$cfg/cortado.conf")"
 assert_eq "--uninstall keeps the user's module" '# my module' "$(cat "$cfg/cortado-modules/mine.sh")"
 assert_empty '--uninstall removes the cortado command' "$(listing "$home/.local/bin")"
@@ -263,6 +316,7 @@ assert_eq "cortado update installs the release's new file" "$(cat "$package/$MAR
     "$(cat "$cfg/cortado/$MARKER" 2>/dev/null)"
 assert_eq 'cortado update leaves the source tree alone' "$OLD_VERSION" "$(version_of "$source_dir")"
 assert_eq 'cortado update leaves nothing beside the runtime' "cortado settings.json " "$(listing "$cfg")"
+assert_release_code 'cortado update leaves no old code' "$cfg/cortado"
 assert_line 'after cortado update'
 
 run "$home/.local/bin/cortado" uninstall
@@ -272,6 +326,22 @@ assert_eq 'cortado uninstall removes the statusLine' '{}' "$(jq -c . "$cfg/setti
 assert_empty 'cortado uninstall removes the cortado command' "$(listing "$home/.local/bin")"
 assert_empty 'new user: no temporary files stay' "$(listing "$user/tmp")"
 assert_only_release_requests 'new user'
+
+# ==============================================================================
+echo "=== a user who installed from a git clone: --update checks out the release ==="
+new_user cloned .claude
+source_dir="$clone"
+
+run "$source_dir/install.sh" --defaults
+assert_eq 'clone: --defaults exits 0' 0 "$status"
+printf '%s\n' "$NEW_VERSION" > "$user/latest"
+run "$source_dir/install.sh" --update
+assert_eq 'clone: --update exits 0' 0 "$status"
+assert_contains 'clone: --update checks out the release tag' "Checking out release v$NEW_VERSION" "$out"
+assert_release_code 'clone: the checkout holds the release' "$source_dir"
+assert_release_code 'clone: the installed copy holds the release' "$cfg/cortado"
+assert_line 'clone: after the update'
+assert_only_release_requests 'clone'
 
 printf '\nResults: %s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]
