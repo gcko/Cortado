@@ -294,6 +294,13 @@ CORTADO_CONF_ALLOW_BASH=1 render_case
 assert_eq 'what a Bash config prints stays on stdout' $'to stdout\n🤖 Opus' "$out"
 assert_eq 'what a Bash config writes to stderr stays there' 'to stderr' "$err"
 
+for status in 0 7; do
+    new_case "exit$status" 'MODULE_ORDER="model"' 'echo "from the config"' "exit $status"
+    CORTADO_CONF_ALLOW_BASH=1 render_case
+    assert_eq "a Bash config that exits with $status prints nothing more" 'from the config' "$out"
+    assert_eq "a Bash config that exits with $status gives the status" "$status" "$rc"
+done
+
 # The config starts a process that keeps every descriptor but its output.
 new_case holder 'MODULE_ORDER="model"' 'sleep 86.4 > /dev/null 2>&1 &' 'echo "$!" > "$CLAUDE_CONFIG_DIR/holder"'
 CORTADO_CONF_ALLOW_BASH=1 render_case

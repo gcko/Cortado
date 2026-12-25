@@ -1455,7 +1455,7 @@ take_record() {
             [ -z "$text" ] || render_sections="${render_sections:+$render_sections$'\n'}$text"
             ;;
         L*) render_line=$text; render_state=printed ;;
-        Z*) render_state="$render_state ended" ;;
+        Z*) render_state="$render_state ended"; render_status=$text ;;
     esac
 }
 
@@ -1543,7 +1543,7 @@ start_render() {
     # and without the group it could not stop the render.
     printf 'G%s\0G%s\0' "$!" "$!" >&19
     wait "$!"
-    printf 'Z\0' >&19
+    printf 'Z%s\0' "$?" >&19
 }
 
 # Run the render under a deadline and print its line. If the line does not
@@ -1551,7 +1551,7 @@ start_render() {
 # the one timer Bash 3.2 has without another program. Fd 19 carries the
 # records, because the capture and the payload parser use those below 10.
 cortado_supervise() {
-    local render_group='' render_budget render_line='' render_state=starting
+    local render_group='' render_budget render_line='' render_state=starting render_status=''
     local render_joint=' | ' render_width='' render_reserve=20 render_sections='' render_due=''
     local record started deadline left REPLY
     render_budget_reply
@@ -1595,7 +1595,15 @@ cortado_supervise() {
     case "$render_state" in
         'printed waiting ended') return 0 ;;
         printed*) ;;
-        *' ended') render_state=${render_state% ended}; print_partial_render Stopped ;;
+        *' ended')
+            # A user config run as Bash may exit: its choice, as is the status.
+            case "$render_status" in
+                ''|*[!0-9]*) ;;
+                *) [ "$render_status" -gt 128 ] || return "$render_status" ;;
+            esac
+            render_state=${render_state% ended}
+            print_partial_render Stopped
+            ;;
         *) print_partial_render 'Timed out' ;;
     esac
     stop_render
