@@ -87,6 +87,8 @@ Cortado/
 5. **Modules are executed** in the order specified by `MODULE_ORDER` config, skipping any whose `@platforms` leaves out `CORTADO_OS`
 6. **Output is concatenated** with the configured `SEPARATOR` and printed
 
+**The render runs under a deadline.** `cortado_supervise` runs steps 2 to 6 in a background process group and prints the line itself. The render reports its progress as NUL-ended records on fd 19 (`cortado_record`), and only `finish_render` hands over the line, so nothing on the rendered path prints to stdout. If no line comes within `RENDER_TIMEOUT` seconds (1 to 60, default 6, plus up to 2 because Bash 3.2 counts whole seconds), the supervisor prints the finished readings, `--` for each module that had not finished, and `Timed out: <module>`, then stops the group: TERM, then KILL after a second. A render that dies first ends in `Stopped: <module>`, and one stuck before its modules prints `cortado: timed out while starting`. No earlier line is stored or reused. TERM, INT and HUP to the script stop the group too. Detached probes have their own session and carry on. A temp directory made on the rendered path has `$$` in its name, by which `stop_render` finds and removes it. Commands (`cortado config` and the rest) and a render whose stdin is a terminal are not supervised. Fds 3 to 9 belong to the stderr capture and the payload parser, 17 to 19 to the supervisor.
+
 ## Key Files
 
 ### `cortado.sh` (Main Entry Point)
@@ -114,6 +116,7 @@ Cortado/
 ### `cortado.conf` (Configuration)
 All settings are documented with comments. Key settings:
 - `SEPARATOR` - Character(s) between modules (default: `" | "`)
+- `RENDER_TIMEOUT` - Seconds a render may take (default: 6). Trusted configs or the environment only. `tests/lib/bounded.sh` exports 60, so a loaded machine does not turn a slow test render into a partial line
 - `DISPLAY_MODE` - `"normal"`, `"compact"`, or `"verbose"`
 - `COLOR_THEME` - `"default"`, `"minimal"`, `"vibrant"`, `"nerd"` or `"monochrome"`
 - `USE_ICONS` - Enable/disable emoji icons
@@ -233,6 +236,7 @@ A check that fails intermittently goes into `tests/flaky.txt` and is turned off 
 /bin/bash tests/test_config_data.sh     # the KEY=VALUE parser, typed keys, Bash opt-in, --migrate --dry-run
 /bin/bash tests/test_install_update.sh  # installer update flags, runtime copy, migration
 /bin/bash tests/test_install_libs.sh    # the installer's lib/ files: each missing, cut off, and called directly
+/bin/bash tests/test_render_deadline.sh # a stuck render prints a partial line and leaves nothing running
 /bin/bash tests/test_doctor.sh          # cortado doctor: each check broken on purpose, read-only, no network
 /bin/bash tests/test_release.sh         # release.sh and release.yml, with a faked GitHub: who may release, same bytes everywhere, retries
 /bin/bash tests/test_burndown_load.sh   # the burndown skill's load control, with faked machine readings

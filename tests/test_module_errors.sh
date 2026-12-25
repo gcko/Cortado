@@ -725,7 +725,7 @@ mkdir "$TEST_BASE/bad-perl"
 cat > "$TEST_BASE/bad-perl/perl" <<'EOF'
 #!/bin/bash
 for arg; do
-    case "$arg" in */cortado-stderr.??????) : > "$CLAUDE_CONFIG_DIR/forced"; exit ${BAD_PERL_STATUS:-2} ;; esac
+    case "$arg" in */cortado-stderr.*) : > "$CLAUDE_CONFIG_DIR/forced"; exit ${BAD_PERL_STATUS:-2} ;; esac
 done
 exec "$REAL_PERL" "$@"
 EOF
@@ -838,6 +838,27 @@ render "$FAILING_TREE" "$PATH" clean 'MODULE_ORDER="failmod,model"' 'DEBUG_MODE=
 assert_eq 'A failing module leaves the next reading visible' '🤖 Claude Sonnet' "$out"
 assert_contains 'Debug logs a failing module stderr' 'failmod: boom' "$log"
 assert_contains 'Debug logs a failing module exit status' 'Module failmod failed with exit code 7' "$log"
+
+# The user's Perl settings do not reach the capture's reader.
+export PERL_UNICODE=SDA
+render "$FAILING_TREE" "$PATH" clean 'MODULE_ORDER="failmod"' 'DEBUG_MODE=true'
+unset PERL_UNICODE
+assert_contains 'PERL_UNICODE does not keep a module stderr out of the log' 'failmod: boom' "$log"
+export PERL5OPT=-CSDA
+render "$FAILING_TREE" "$PATH" clean 'MODULE_ORDER="failmod"' 'DEBUG_MODE=true'
+unset PERL5OPT
+assert_contains 'PERL5OPT does not keep a module stderr out of the log' 'failmod: boom' "$log"
+
+# A module may close its own stderr, when it runs or when it is sourced.
+printf '%s\n' '# @cortado-module failmod' '# @default true' '# @args none' '# @platforms darwin,linux' \
+    'printf "%s\n" "sourced" >&2; exec 2>&-' \
+    'module_failmod() { printf "%s\n" boom >&2; exec 2>&-; printf "%s\n" closed; }' \
+    > "$FAILING_TREE/modules/failmod.sh" || exit 1
+render "$FAILING_TREE" "$PATH" clean 'MODULE_ORDER="failmod,model"' 'DEBUG_MODE=true'
+assert_eq 'A module that closes its stderr keeps its reading' 'closed | 🤖 Claude Sonnet' "$out"
+assert_eq 'A module that closes its stderr leaves the render stderr quiet' '' "$err"
+assert_contains 'Debug logs what the module wrote before it closed its stderr' 'failmod: boom' "$log"
+assert_contains 'Debug logs what the file wrote before it closed its stderr' 'failmod: sourced' "$log"
 
 printf '\nResults: %s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

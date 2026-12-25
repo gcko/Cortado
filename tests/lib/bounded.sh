@@ -13,6 +13,10 @@
 
 BOUNDED_PL="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/bounded.pl"
 BOUNDED_STALLS="${TMPDIR:-/tmp}/cortado-stalls.$$.$RANDOM"
+# A loaded machine can take a render past Cortado's own deadline of 6 s, whose
+# line would fail a check for no fault of the code. tests/test_render_deadline.sh
+# sets its own.
+export RENDER_TIMEOUT="${RENDER_TIMEOUT:-60}"
 
 # Set BOUNDED to the command prefix, labelled with the calling lines.
 bounded_prefix() {

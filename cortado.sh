@@ -222,62 +222,85 @@ apply_render_theme() {
 # 3. User config ($CLAUDE_CONFIG_DIR/cortado.conf) — trusted, user-owned
 # 4. Per-directory config (.cortado.conf in current_dir) — UNTRUSTED, uses safe parser
 
-_CORTADO_MODULE_REGISTRY_UNAVAILABLE=false
-if ! discover_module_registry "$MODULES_DIR" "$CLAUDE_CONFIG_DIR/cortado-modules" true; then
-    _CORTADO_MODULE_REGISTRY_UNAVAILABLE=true
-fi
-if [ "${1:-}" = doctor ]; then
-    # doctor reports each config's trust itself, so the loader's stderr stays quiet.
-    load_config "$CONFIG_FILE" packaged 2>/dev/null
-else
-    load_config "$CONFIG_FILE" packaged
-fi
+load_settings() {
+    _CORTADO_MODULE_REGISTRY_UNAVAILABLE=false
+    if ! discover_module_registry "$MODULES_DIR" "$CLAUDE_CONFIG_DIR/cortado-modules" true; then
+        _CORTADO_MODULE_REGISTRY_UNAVAILABLE=true
+    fi
+    if [ "${1:-}" = doctor ]; then
+        # doctor reports each config's trust itself, so the loader's stderr stays quiet.
+        load_config "$CONFIG_FILE" packaged 2>/dev/null
+    else
+        load_config "$CONFIG_FILE" packaged
+    fi
 
-USER_CONFIG="$CLAUDE_CONFIG_DIR/cortado.conf"
-# `config --migrate` reads the user file itself, read-only: it must neither
-# copy barista.conf nor source the user config under the opt-in.
-_CORTADO_READ_USER_CONFIG=true
-case "${1:-}" in
-    config|--config)
-        for _cortado_arg in "$@"; do
-            [ "$_cortado_arg" != --migrate ] || _CORTADO_READ_USER_CONFIG=false
-        done
-        unset _cortado_arg
-        ;;
-    doctor)
-        # doctor changes no file: no Barista migration, and the user config is
-        # read as data below, never sourced under the Bash opt-in.
-        _CORTADO_READ_USER_CONFIG=false
-        _CORTADO_CONF_ALLOW_BASH=false
-        ;;
-esac
-# Carry over trusted Barista settings. Use the checked legacy path in place
-# if we cannot publish a usable copy.
-LEGACY_USER_CONFIG="$CLAUDE_CONFIG_DIR/barista.conf"
-if [ "$_CORTADO_READ_USER_CONFIG" != true ]; then
-    :
-elif [[ ! -e "$USER_CONFIG" && ! -L "$USER_CONFIG" ]] &&
-   [[ -e "$LEGACY_USER_CONFIG" || -L "$LEGACY_USER_CONFIG" ]]; then
-    if check_trusted_config "$LEGACY_USER_CONFIG"; then
-        if copy_checked_legacy_config "$REPLY" "$USER_CONFIG" 2>/dev/null; then
-            load_config "$USER_CONFIG"
+    USER_CONFIG="$CLAUDE_CONFIG_DIR/cortado.conf"
+    # `config --migrate` reads the user file itself, read-only: it must neither
+    # copy barista.conf nor source the user config under the opt-in.
+    _CORTADO_READ_USER_CONFIG=true
+    case "${1:-}" in
+        config|--config)
+            for _cortado_arg in "$@"; do
+                [ "$_cortado_arg" != --migrate ] || _CORTADO_READ_USER_CONFIG=false
+            done
+            unset _cortado_arg
+            ;;
+        doctor)
+            # doctor changes no file: no Barista migration, and the user config is
+            # read as data below, never sourced under the Bash opt-in.
+            _CORTADO_READ_USER_CONFIG=false
+            _CORTADO_CONF_ALLOW_BASH=false
+            ;;
+    esac
+    # Carry over trusted Barista settings. Use the checked legacy path in place
+    # if we cannot publish a usable copy.
+    LEGACY_USER_CONFIG="$CLAUDE_CONFIG_DIR/barista.conf"
+    if [ "$_CORTADO_READ_USER_CONFIG" != true ]; then
+        :
+    elif [[ ! -e "$USER_CONFIG" && ! -L "$USER_CONFIG" ]] &&
+       [[ -e "$LEGACY_USER_CONFIG" || -L "$LEGACY_USER_CONFIG" ]]; then
+        if check_trusted_config "$LEGACY_USER_CONFIG"; then
+            if copy_checked_legacy_config "$REPLY" "$USER_CONFIG" 2>/dev/null; then
+                load_config "$USER_CONFIG"
+            else
+                load_checked_config "$REPLY" user "$LEGACY_USER_CONFIG"
+            fi
         else
-            load_checked_config "$REPLY" user "$LEGACY_USER_CONFIG"
+            CONFIG_REFUSALS+=("$REPLY")
         fi
     else
-        CONFIG_REFUSALS+=("$REPLY")
+        load_config "$USER_CONFIG"
     fi
-else
-    load_config "$USER_CONFIG"
-fi
-# doctor still reads a trusted cortado.conf, as data, so a forced CORTADO_OS shows.
-if [ "${1:-}" = doctor ] && [ -f "$USER_CONFIG" ]; then
-    load_config "$USER_CONFIG" 2>/dev/null
-fi
+    # doctor still reads a trusted cortado.conf, as data, so a forced CORTADO_OS shows.
+    if [ "${1:-}" = doctor ] && [ -f "$USER_CONFIG" ]; then
+        load_config "$USER_CONFIG" 2>/dev/null
+    fi
 
-# Decide the platform once, after the trusted configs (which may force it) and
-# before modules load or the untrusted project config is read.
-cortado_resolve_os
+    # Decide the platform once, after the trusted configs (which may force it) and
+    # before modules load or the untrusted project config is read.
+    cortado_resolve_os
+}
+
+# =============================================================================
+# RECORDS FOR THE SUPERVISOR
+# =============================================================================
+
+# cortado_record <type> <text> - tell cortado_supervise how far this render got.
+# One letter, the text, then a NUL, which no Bash string can hold.
+_CORTADO_SUPERVISED=false
+cortado_record() {
+    [ "$_CORTADO_SUPERVISED" = true ] || return 0
+    { builtin printf '%s%s\0' "$1" "$2" >&19; } 2>/dev/null
+}
+
+# Hand over the finished line, or print it when nothing supervises the render.
+finish_render() {
+    if [ "$_CORTADO_SUPERVISED" = true ]; then
+        cortado_record L "$1"
+    else
+        echo "$1"
+    fi
+}
 
 # =============================================================================
 # LOAD MODULES
@@ -286,7 +309,7 @@ cortado_resolve_os
 create_module_stderr() (
     local dir
     umask 077
-    dir=$(mktemp -d "$1/cortado-stderr.XXXXXX") || return 1
+    dir=$(mktemp -d "$1/cortado-stderr.$$.XXXXXX") || return 1
     if ! mkfifo "$dir/pipe" "$dir/ack"; then
         rm -rf -- "$dir"
         return 1
@@ -303,7 +326,8 @@ create_module_stderr() (
 # dropped. Without a working perl, say "<mark> lost" and drain the pipe.
 capture_module_stderr() {
     # shellcheck disable=SC2016 # Perl source.
-    perl -e '
+    # The user's Perl settings could change how the bytes are read.
+    PERL_UNICODE=0 PERL5OPT='' perl -e '
         my ($dir, $mark) = @ARGV;
         open(my $ack, ">&=", 4) or exit 1;
         my $ok = open(my $data, ">", "$dir/data");
@@ -463,9 +487,15 @@ log_module_stderr() {
 # where Bash 3.2 keeps an inheritable copy for 5>&-.
 with_module_stderr() {
     if [ -n "$CORTADO_STDERR_READER" ] && kill -0 "$CORTADO_STDERR_READER" 2>/dev/null; then
-        # The mark tells the reader that the command's bytes are all in.
+        # The mark tells the reader that the command's bytes are all in. A
+        # command that closed its stderr leaves the end of file instead.
         local _cms_status=0
-        { exec 5>&-; "$@"; _cms_status=$?; builtin printf '%s' "$CORTADO_STDERR_MARK" >&2; } 2>&5
+        {
+            exec 5>&-
+            "$@"
+            _cms_status=$?
+            [ ! -e /dev/fd/2 ] || builtin printf '%s' "$CORTADO_STDERR_MARK" >&2
+        } 2>&5
         return "$_cms_status"
     else
         "$@" 2>/dev/null
@@ -546,19 +576,28 @@ get_module_function() {
     REPLY="module_${1//-/_}"
 }
 
+# Whether the module's header names this platform. An empty CORTADO_OS
+# (unsupported platform) matches no platform list.
+module_supported() {
+    local platforms
+    registered_module_key "$1" || return 1
+    platforms="${!REPLY}"
+    platforms="${platforms#*|*|}"
+    case ",$platforms," in *",${CORTADO_OS:-},"*) return 0 ;; esac
+    return 1
+}
+
 # Call the module function using the argument kind in its header. The caller
 # already runs this in a subshell so user source and module side effects stay local.
 run_module() {
     local module_name="$1" current_dir="$2" input_json="$3"
-    local func_name path dispatch args platforms
-    registered_module_key "$module_name" || return 0
+    local func_name path dispatch args
+    module_supported "$module_name" || return 0
+    registered_module_key "$module_name"
     path="_CORTADO_SOURCE_${REPLY#_CORTADO_MODULE_}"
     dispatch="${!REPLY}"
     dispatch="${dispatch#*|}"
     args="${dispatch%%|*}"
-    platforms="${dispatch#*|}"
-    # An empty CORTADO_OS (unsupported platform) matches no platform list.
-    case ",$platforms," in *",${CORTADO_OS:-},"*) ;; *) return 0 ;; esac
     if [ -n "${!path-}" ]; then
         # An untrusted project may suppress or reorder already selected user
         # modules. Only the trusted order can authorize sourcing a new one.
@@ -1100,12 +1139,12 @@ wrap_at_separators_reply() {
 
 main() {
     if ! command -v jq >/dev/null 2>&1; then
-        printf '%s\n' 'cortado: jq missing'
+        finish_render 'cortado: jq missing'
         return 0
     fi
 
     if [ "${_CORTADO_MODULE_REGISTRY_UNAVAILABLE:-false}" = true ]; then
-        printf '%s\n' 'cortado: module catalog unavailable'
+        finish_render 'cortado: module catalog unavailable'
         return 0
     fi
 
@@ -1147,7 +1186,7 @@ main() {
         log_debug "CORTADO_OS=$CORTADO_OS_REFUSED is not a supported platform; using ${CORTADO_OS:-none}"
     fi
     if [ -z "${CORTADO_OS:-}" ]; then
-        printf '%s\n' 'cortado: unsupported platform'
+        finish_render 'cortado: unsupported platform'
         return 0
     fi
 
@@ -1231,16 +1270,24 @@ render_statusline() {
     # every read-based split inside them (each status indicator printed all of
     # its glyphs at once). The array also keeps a "*" in MODULE_ORDER from
     # glob-expanding.
-    local modules module probe_snapshot=false
+    local modules module probe_snapshot=false due=
     IFS=',' read -r -a modules <<< "$module_order"
     for module in "${modules[@]}"; do
         remove_render_spaces module
+        if [ -n "$module" ] && is_module_enabled "$module" && module_supported "$module"; then
+            due="$due$module,"
+        fi
+    done
+    # What the supervisor needs for a line of its own, should this one not come.
+    cortado_record J "$render_separator"
+    cortado_record W "${TERMINAL_WIDTH:-}"
+    cortado_record X "$RIGHT_SIDE_RESERVE"
+    cortado_record S "$sections"
+    cortado_record E "$due"
 
-        # Skip empty entries
-        [ -z "$module" ] && continue
-
-        # Check if module is enabled
-        if is_module_enabled "$module"; then
+    IFS=',' read -r -a modules <<< "$due"
+    if [ -n "$due" ]; then
+        for module in "${modules[@]}"; do
             case "$module:$probe_snapshot" in
                 brightness:false|cpu:false|docker:false|load:false|network:false|node:false|processes:false|weather:false)
                     _snapshot_probe_cache
@@ -1253,13 +1300,15 @@ render_statusline() {
             # Reap the capture reader before anything else forks, so a reader
             # killed after a failed capture open leaves no job notice on stderr.
             local module_rc=0
-            output=$(with_module_stderr run_module "$module" "$current_dir" "$input") ||
+            # Only this shell writes records. exec closes the pipe for good.
+            output=$(exec 19>&-; with_module_stderr run_module "$module" "$current_dir" "$input") ||
                 module_rc=$?
             log_module_stderr "$module"
             if [ "$module_rc" -ne 0 ]; then
                 log_debug "Module $module failed with exit code $module_rc"
                 output=""
             fi
+            cortado_record M "$output"
 
             if [ -n "$output" ]; then
                 if [ -n "$sections" ]; then
@@ -1268,8 +1317,8 @@ render_statusline() {
                     sections="$output"
                 fi
             fi
-        fi
-    done
+        done
+    fi
     # =============================================================================
     # TERMINAL-WIDTH-AWARE OUTPUT
     # =============================================================================
@@ -1375,7 +1424,182 @@ render_statusline() {
             ;;
     esac
 
-    echo "$output"
+    finish_render "$output"
+}
+
+# =============================================================================
+# RENDER DEADLINE
+# =============================================================================
+
+# REPLY is the render's time budget in seconds: 1 to 60, otherwise 6.
+render_budget_reply() {
+    case "${RENDER_TIMEOUT:-}" in
+        [1-9]|[1-5][0-9]|60) REPLY=$RENDER_TIMEOUT ;;
+        *) REPLY=6 ;;
+    esac
+}
+
+# take_record <record> - keep what the render reported.
+take_record() {
+    local text="${1#?}"
+    case "$1" in
+        G*) render_group=$text ;;
+        B*) render_budget=$text ;;
+        J*) render_joint=$text ;;
+        W*) render_width=$text ;;
+        X*) render_reserve=$text ;;
+        S*) render_sections=$text ;;
+        E*) render_due=$text; render_state=modules ;;
+        M*)
+            render_due=${render_due#*,}
+            [ -z "$text" ] || render_sections="${render_sections:+$render_sections$'\n'}$text"
+            ;;
+        L*) render_line=$text; render_state=printed ;;
+        Z*) render_state="$render_state ended" ;;
+    esac
+}
+
+# Stop the render and everything in its process group. A detached probe has
+# its own session, so it is not touched. Each signal is repeated while any
+# member is left: one that is forking can miss a group signal (seen on macOS).
+stop_render() {
+    local record signal i dir
+    # A second signal must not cut this short.
+    trap '' TERM INT HUP
+    while [ -z "$render_group" ] && IFS= read -r -d '' -t 2 record <&19; do
+        take_record "$record"
+    done
+    case "$render_group" in ''|*[!0-9]*) return 0 ;; esac
+    # Up to a second for the render's own cleanup, then no more waiting.
+    for signal in TERM KILL; do
+        for ((i = 0; i < 20; i++)); do
+            if [ "$signal" = KILL ] || [ "$i" -eq 0 ]; then
+                kill "-$signal" -- "-$render_group" 2>/dev/null || break
+            fi
+            kill -0 -- "-$render_group" 2>/dev/null || break
+            sleep 0.05
+        done
+    done
+    # A killed render cannot remove its own temp directories. Their names hold
+    # this script's process ID, which the render shares as $$.
+    for dir in "${TMPDIR:-/tmp}"/cortado-{json,stderr}."$$".?????? \
+        "$CLAUDE_CONFIG_DIR"/cortado-{json,stderr}."$$".??????; do
+        [ ! -d "$dir" ] || rm -rf -- "$dir"
+    done
+}
+
+# Print what the render had finished, "--" for each reading it had not, and
+# which module it was in. $1 says what happened: "Timed out" or "Stopped".
+print_partial_render() {
+    local stuck="${render_due%%,*}" module
+    if [ "$render_state" != modules ]; then
+        case "$1" in
+            Stopped) echo 'cortado: stopped while starting' ;;
+            *) echo 'cortado: timed out while starting' ;;
+        esac
+        return
+    fi
+    while [ -n "$render_due" ]; do
+        module=${render_due%%,*}
+        render_due=${render_due#*,}
+        render_sections="${render_sections:+$render_sections$'\n'}$module --"
+    done
+    render_sections="${render_sections:+$render_sections$'\n'}$1: ${stuck:-layout}"
+    # Asking tput for the width would start another process that can hang.
+    TERMINAL_WIDTH=$render_width
+    [ -n "$TERMINAL_WIDTH" ] || TERMINAL_WIDTH=${COLUMNS:-}
+    case "$TERMINAL_WIDTH" in ''|*[!0-9]*|0*|??????*) TERMINAL_WIDTH=80 ;; esac
+    wrap_at_separators "$render_sections" "$render_joint" "$render_reserve"
+}
+
+# The middle shell, a process substitution whose stdout is the record pipe and
+# whose fd 18 is the script's stdout. Job control gives the render a process
+# group of its own. This shell stays as its parent, so that whoever stops a
+# process tree finds the render, and reports the render's end, which end of
+# file would not while some other process holds the pipe.
+start_render() {
+    # A signal sent to the script's group reaches this shell too. It must live
+    # to report the group. The render resets the traps.
+    trap '' TERM INT HUP
+    # Fd 17 keeps stderr for the render. This shell's own goes nowhere: job
+    # notices, and the setpgid error Bash can print when parent and child both
+    # make the group (seen on macOS). Not fd 18 again: Bash 3.2 does not
+    # replace a descriptor above 9 that is open.
+    exec 19>&1 1>&18 17>&2 2>/dev/null 18>&-
+    set -m
+    (
+        exec 2>&17 17>&-
+        set +m
+        trap - TERM INT HUP
+        _CORTADO_SUPERVISED=true
+        load_settings
+        render_budget_reply
+        cortado_record B "$REPLY"
+        main
+    ) <&0 &
+    # Only the render may hold the caller's pipes.
+    exec </dev/null >/dev/null 17>&-
+    # Twice, because a signal can cost the supervisor the record it is reading,
+    # and without the group it could not stop the render.
+    printf 'G%s\0G%s\0' "$!" "$!" >&19
+    wait "$!"
+    printf 'Z\0' >&19
+}
+
+# Run the render under a deadline and print its line. If the line does not
+# come within the budget, print what there is and stop the render. read -t is
+# the one timer Bash 3.2 has without another program. Fd 19 carries the
+# records, because the capture and the payload parser use those below 10.
+cortado_supervise() {
+    local render_group='' render_budget render_line='' render_state=starting
+    local render_joint=' | ' render_width='' render_reserve=20 render_sections='' render_due=''
+    local record started deadline left REPLY
+    render_budget_reply
+    render_budget=$REPLY
+    trap 'stop_render; exit 143' TERM
+    trap 'stop_render; exit 130' INT
+    trap 'stop_render; exit 129' HUP
+    started=$SECONDS
+    exec 18>&1
+    exec 19< <(start_render)
+    exec 18>&-
+
+    # SECONDS counts whole seconds of the clock, so one more keeps the budget
+    # from ending early.
+    while :; do
+        deadline=$((started + render_budget + 1))
+        left=$((deadline - SECONDS))
+        [ "$left" -gt 0 ] || break
+        # The clock can be set back while the render runs.
+        [ "$left" -le "$((render_budget + 1))" ] || left=$((render_budget + 1))
+        if ! IFS= read -r -d '' -t "$left" record <&19; then
+            # The pipe closed early: the shell that reports the end is gone too.
+            [ "$SECONDS" -ge "$deadline" ] || render_state="$render_state ended"
+            break
+        fi
+        take_record "$record"
+        case "$render_state" in
+            printed)
+                # The line is there. From here a signal changes nothing: the
+                # render gets a moment to remove its temp directory.
+                trap '' TERM INT HUP
+                echo "$render_line"
+                render_state='printed waiting'
+                started=$SECONDS
+                render_budget=2
+                ;;
+            *' ended') break ;;
+        esac
+    done
+
+    case "$render_state" in
+        'printed waiting ended') return 0 ;;
+        printed*) ;;
+        *' ended') render_state=${render_state% ended}; print_partial_render Stopped ;;
+        *) print_partial_render 'Timed out' ;;
+    esac
+    stop_render
+    return 0
 }
 
 # =============================================================================
@@ -1465,9 +1689,14 @@ EOF
     esac
 }
 
-if [ "$#" -gt 0 ]; then
-    cortado_cli_dispatch "$@"
+# A command runs in this shell. So does a render that reads a terminal, which
+# would stop a background group, or that has a standard descriptor closed.
+if [ "$#" -gt 0 ] || [ -t 0 ] || ! : 17>&2 || ! { : 17<&0 18>&1; } 2>/dev/null; then
+    load_settings "$@"
+    if [ "$#" -gt 0 ]; then
+        cortado_cli_dispatch "$@"
+    fi
+    main
+else
+    cortado_supervise
 fi
-
-# Run main function
-main
