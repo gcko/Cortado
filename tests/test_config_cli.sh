@@ -350,10 +350,11 @@ fi
 
 # The interactive path requires a TTY on both streams. Feed q to leave
 # the module menu immediately after its first preview.
+# first_preview <theme> <icons> [config line]...
 first_preview() (
     CLAUDE_CONFIG_DIR=$(mktemp -d "$TMPHOME/preview.XXXXXX") || exit 1
     export CLAUDE_CONFIG_DIR CACHE_DIR="$CLAUDE_CONFIG_DIR/cache" TERM=xterm NO_COLOR=1
-    printf '%s\n' "COLOR_THEME=$1" "USE_ICONS=$2" > "$CLAUDE_CONFIG_DIR/cortado.conf"
+    printf '%s\n' "COLOR_THEME=$1" "USE_ICONS=$2" "${@:3}" > "$CLAUDE_CONFIG_DIR/cortado.conf"
     if [ "$(uname)" = Darwin ]; then
         script -q /dev/null /bin/bash "$CORTADO" config <<< q
     else
@@ -371,6 +372,10 @@ if section_is preview; then
     preview=$(first_preview vibrant true)
     assert_contains "vibrant preview shows its icons and bar" '| 📂 project | 🎯 🟪🟪🟪⬜⬜ 42% | 🔀 main |' "$preview"
     assert_contains "vibrant preview keeps the default battery" '🔋 90%' "$preview"
+    assert_contains "the preview shows a chosen icon and bar, not the theme's" '| 📁 project | 🎯 ▓▓▓░░ 42% | 🔀 main |' \
+        "$(first_preview vibrant true 'DIRECTORY_ICON="📁"' 'PROGRESS_BAR_FILLED="▓"')"
+    assert_contains "the no-icons preview still labels a chosen icon" '| DIR: project |' \
+        "$(first_preview vibrant false 'DIRECTORY_ICON="📁"')"
     assert_contains "nerd preview shows its glyphs" $'| \xef\x81\xbc project | \xef\x83\xa4 ▰▰▰▱▱ 42% |' "$(first_preview nerd true)"
 fi
 
@@ -387,6 +392,9 @@ if section_is overrides; then
         "$(theme_note COLOR_THEME=vibrant 'DIRECTORY_ICON="📁"' STATUS_GREEN=ok PROGRESS_BAR_WIDTH=6 'DOCKER_ICON="🐳"')"
     assert_empty "show has no note when the theme sets everything" \
         "$(theme_note COLOR_THEME=nerd 'PROGRESS_BAR_FILLED="█"' PROGRESS_BAR_WIDTH=8)"
+    assert_eq "show names the bar cell that keeps the theme's bar out" \
+        'These settings override the minimal theme: PROGRESS_BAR_FILLED' \
+        "$(theme_note COLOR_THEME=minimal 'PROGRESS_BAR_FILLED="▓"' 'PROGRESS_BAR_EMPTY="░"')"
     assert_empty "show has no note under the default theme" "$(theme_note COLOR_THEME=default GIT_ICON=G)"
     mkdir -p "$TMPHOME/note-project"
     printf '%s\n' COLOR_THEME=minimal GIT_ICON=G > "$TMPHOME/note-project/.cortado.conf"

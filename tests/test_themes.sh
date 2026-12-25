@@ -11,7 +11,7 @@ PROJECT_ROOT="$(cd "$TEST_DIR/.." && pwd)"
 . "$TEST_DIR/lib/assert.sh" plain
 TEST_BASE=$(mktemp -d) || exit 1
 trap 'rm -rf "$TEST_BASE"' EXIT
-mkdir -p "$TEST_BASE/bin" "$TEST_BASE/none" "$TEST_BASE/home" "$TEST_BASE/docker-config" \
+mkdir -p "$TEST_BASE/bin" "$TEST_BASE/none" "$TEST_BASE/busy" "$TEST_BASE/home" "$TEST_BASE/docker-config" \
     "$TEST_BASE/ws/cortado" "$TEST_BASE/installed" || exit 1
 : > "$TEST_BASE/ws/cortado/package.json"
 
@@ -165,6 +165,8 @@ assert_eq 'nerd: the icon-only project style' "$CUBE" \
     "$(render "$MISSING" 'COLOR_THEME="nerd"' 'MODULE_ORDER="project"' 'PROJECT_STYLE="icon"')"
 assert_eq 'minimal: git without a branch keeps no stray space' '[●] 3' \
     "$(render "$MISSING" 'COLOR_THEME="minimal"' 'MODULE_ORDER="git"' 'GIT_SHOW_BRANCH="false"')"
+assert_eq 'minimal: a file count alone is named' 'git 3' \
+    "$(render "$MISSING" 'COLOR_THEME="minimal"' 'MODULE_ORDER="git"' 'GIT_SHOW_BRANCH="false"' 'GIT_SHOW_STATUS="false"')"
 # shellcheck disable=SC2016 # The dollar amounts are literal text.
 assert_eq 'minimal: compact mode' 'cortado|ctx ━━━───── 42%· (76k→↻)|main [●]|Opus 5.6|$1.24|12/25 02:30 PM' \
     "$(render "$(payload 42 23 41 1.24)" 'COLOR_THEME="minimal"' 'DISPLAY_MODE="compact"' \
@@ -174,6 +176,9 @@ assert_eq 'minimal: a folder label needs no second name' 'Dir: --' \
 stub none date 'case "$*" in "+12/25"|"+02:30 PM") exit 1 ;; esac; exec /bin/date "$@"'
 assert_eq 'minimal: a clock without a reading is named' 'time -- --' \
     "$(STUBS="$TEST_BASE/none" render '{}' 'COLOR_THEME="minimal"' 'MODULE_ORDER="time"')"
+stub none git 'case "$*" in "rev-parse --git-dir") echo .git ;; "symbolic-ref --short HEAD") echo 2-fix ;; esac'
+assert_eq 'minimal: a branch that starts with a digit is left alone' '2-fix' \
+    "$(STUBS="$TEST_BASE/none" render "$MISSING" 'COLOR_THEME="minimal"' 'MODULE_ORDER="git"')"
 stub none git 'case "$*" in "rev-parse --git-dir") echo .git ;; *) exit 1 ;; esac'
 assert_eq 'minimal: an unreadable repository is named' 'git -- [--] / git [--]' \
     "$(STUBS="$TEST_BASE/none" render "$MISSING" 'COLOR_THEME="minimal"' 'MODULE_ORDER="git"') / $(
@@ -220,6 +225,20 @@ assert_eq 'vibrant: a chosen mark reaches Docker' '🐳 1 running mine' \
 assert_eq 'default: Docker idle' '🐳 0 running ⚪' "$(settled '' "${DOCKER[@]}")"
 assert_eq 'minimal: Docker idle' 'docker 0 running -' "$(settled '' "${DOCKER[@]}" 'COLOR_THEME="minimal"')"
 
+stub busy iostat 'printf "%s\n" "us sy id" "20 20 60" "90 6 4"'
+stub busy uptime 'echo "12:00  up 1 day, 1:00, 1 user, load averages: 48.00 40.00 32.00"'
+BUSY=('MODULE_ORDER="cpu,load,docker"' 'MODULE_CPU="true"' 'MODULE_LOAD="true"' 'MODULE_DOCKER="true"')
+for theme in default minimal vibrant nerd; do
+    case "$theme" in
+        default) want='💻 96% 🔴 | 📊 48.00 🔴 | 🐳 0 running ⚪' ;;
+        minimal) want='cpu 96% !!! | load 48.00 !!! | docker 0 running -' ;;
+        vibrant) want='💻 96% 🚨 | 📊 48.00 🚨 | 🐳 0 running ⚪' ;;
+        nerd) want="${N[0]} 96% ✗ | ${N[5]} 48.00 ✗ | ${N[9]} 0 running -" ;;
+    esac
+    assert_eq "$theme: a busy machine and an idle Docker" "$want" \
+        "$(STUBS="$TEST_BASE/busy" settled '' "COLOR_THEME=\"$theme\"" "${BUSY[@]}")"
+done
+
 NOTICES=('MODULE_ORDER="sandbox,version,update"' 'MODULE_SANDBOX="true"' 'MODULE_VERSION="true"' 'MODULE_UPDATE="true"')
 version=$(tr -d '[:space:]' < "$PROJECT_ROOT/VERSION")
 for theme in minimal nerd; do
@@ -239,9 +258,9 @@ ORDER='MODULE_ORDER="directory,context,git,project,cost"'
 # shellcheck disable=SC2016 # The dollar amounts are literal text.
 overridden() {
     case "$1" in
-        minimal) echo '📁 cortado | ctx #─── 42% good (76k→↻) | G main [●] 3 | N Node.js | $1.24 @$2.09/h t11ktpm' ;;
-        vibrant) echo '📁 cortado | 🎯 #⬜⬜⬜ 42% good (76k→🧹) | G main [●] 📝 3 | N Node.js | 💸 $1.24 @$2.09/h t11ktpm' ;;
-        nerd) echo "📁 cortado | $TACHO #▱▱▱ 42% good (76k→$SQUEEZE) | G main [●] $FILE 3 | N Node.js | $MONEY \$1.24 @\$2.09/h t11ktpm" ;;
+        minimal) echo '📁 cortado | ctx #░░░ 42% good (76k→↻) | G main [●] 3 | N Node.js | $1.24 @$2.09/h t11ktpm' ;;
+        vibrant) echo '📁 cortado | 🎯 #░░░ 42% good (76k→🧹) | G main [●] 📝 3 | N Node.js | 💸 $1.24 @$2.09/h t11ktpm' ;;
+        nerd) echo "📁 cortado | $TACHO #░░░ 42% good (76k→$SQUEEZE) | G main [●] $FILE 3 | N Node.js | $MONEY \$1.24 @\$2.09/h t11ktpm" ;;
     esac
 }
 for theme in minimal vibrant nerd; do
@@ -258,6 +277,23 @@ for theme in minimal vibrant nerd; do
         "$(render "$input" "$ORDER" "COLOR_THEME=\"$theme\"" 'STATUS_STYLE="ascii"')"
     assert_eq "$theme: USE_ICONS=false looks as it does under default" \
         "$(look default critical 'USE_ICONS="false"')" "$(look "$theme" critical 'USE_ICONS="false"')"
+done
+
+# The two bar cells go together: a theme replaces the shipped pair, or neither.
+# These are every pair that install.sh offers, then one with only the empty
+# cell chosen.
+for theme in default minimal vibrant nerd; do
+    case "$theme" in
+        default) shipped=███░░░░░ ;; minimal) shipped=━━━───── ;; vibrant) shipped=🟪🟪⬜⬜⬜ ;; nerd) shipped=▰▰▰▱▱▱▱▱ ;;
+    esac
+    for pair in '█ ░' '▓ ░' '● ○' '# -' '= -' '* .' '█ .'; do
+        full=${pair% *} empty=${pair#* } want=$shipped
+        [ "$pair" = '█ ░' ] || want="$full$full$full$empty$empty$empty$empty$empty"
+        got=$(TREE="$TEST_BASE/installed" render "$(payload 42 23 41 1.24)" "COLOR_THEME=\"$theme\"" \
+            "${INSTALLER_CONFIG[@]}" "PROGRESS_BAR_FILLED=\"$full\"" "PROGRESS_BAR_EMPTY=\"$empty\"" \
+            'MODULE_ORDER="context"' 'CONTEXT_ICON="x"')
+        assert_contains "$theme: the bar $pair" "x $want 42%" "$got"
+    done
 done
 
 # A user module may read the shared settings. A theme leaves no odd value there.

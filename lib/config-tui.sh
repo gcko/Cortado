@@ -608,8 +608,9 @@ _cfg_show() {
 
 _cfg_preview_line() {
     # Static sample preview (no network / git) so TUI stays snappy.
-    # Icons follow COLOR_THEME the way apply_theme fills unset icon variables.
-    local scope="$1" parts="" mod_def name sample label emoji icon theme icons bar
+    # Icons follow COLOR_THEME the way apply_theme fills unset icon variables,
+    # so one that a config sets is shown instead of the theme's.
+    local scope="$1" parts="" mod_def name sample label emoji icon theme icons bar var
     theme="${COLOR_THEME:-default}"
     icons="${USE_ICONS:-true}"
     if [ "${USE_EMOJI:-true}" = "false" ]; then
@@ -649,6 +650,9 @@ _cfg_preview_line() {
         icon=""
         if type theme_default_icon >/dev/null 2>&1; then
             icon=$(theme_default_icon "$name")
+            if [ "$icons" != "false" ] && [ "$theme" != monochrome ] && var=$(_theme_icon_var "$name"); then
+                icon="${!var:-$icon}"
+            fi
         fi
         # vibrant and nerd keep the default where they have no icon of their own.
         if [ -z "$icon" ] && [ "$icons" != "false" ]; then

@@ -117,7 +117,7 @@ The installer and `cortado config` set these for you:
 | Status indicators | 🟢🟡🔴 emoji, ●●● dots, or [OK][WARN] ASCII |
 | Progress bars | ████░░ blocks, ▓▓▓░░ shaded, ●●●○○ circles, #### hash |
 | Separators | \| pipe, ║ double, › arrow, • bullet, : colon |
-| Color theme | `default` (emoji) or `monochrome` (ASCII labels and status indicators). `cortado config` also offers `minimal`, `vibrant` and `nerd` |
+| Color theme | `default` (emoji), `minimal`, `vibrant`, `nerd` or `monochrome` (ASCII labels and status indicators); see [Themes](#themes) |
 | Display mode | Normal, compact or verbose |
 
 ## Themes
@@ -160,7 +160,7 @@ cortado | ctx -- | main [●] 3 | Opus 5.6 | 5h:-- 7d:-- | bat --
 
 ### Settings that override a theme
 
-An icon or status mark set in any config file, or exported in the environment, wins over the theme, even one equal to the default: `GIT_ICON="🌿"` keeps the plant under `minimal`. So does `STATUS_STYLE="ascii"` or `"dots"`, which replaces the theme's status marks. The progress bar works differently, because the installer always writes it: `PROGRESS_BAR_FILLED="█"`, `PROGRESS_BAR_EMPTY="░"` and `PROGRESS_BAR_WIDTH=8` count as not set, and any other value wins.
+An icon or status mark set in any config file, or exported in the environment, wins over the theme, even one equal to the default: `GIT_ICON="🌿"` keeps the plant under `minimal`. So does `STATUS_STYLE="ascii"` or `"dots"`, which replaces the theme's status marks. The progress bar works differently, because the installer always writes it: `PROGRESS_BAR_FILLED="█"`, `PROGRESS_BAR_EMPTY="░"` and `PROGRESS_BAR_WIDTH=8` count as not set, and another width wins. If you choose either bar character yourself, the theme leaves the whole bar alone, width included.
 
 `cortado config --show` lists the icons, status marks and bar settings that override the theme you use:
 

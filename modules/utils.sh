@@ -507,15 +507,22 @@ _theme_default() {
     fi
 }
 
-# _theme_replace <setting> <shipped value> <theme value>
-# For the progress bar. The installer and the packaged config always write it,
-# so the shipped value there says nothing about what the user chose.
-_theme_replace() {
-    if [ "${!1:-}" = "$2" ]; then
-        printf -v "$1" '%s' "$3"
-    else
-        _theme_default "$1" "$3"
+# _theme_bar <filled cell> <empty cell> [width]
+# The installer and the packaged config always write the bar, so the shipped
+# values there say nothing about what the user chose. The two cells are a pair:
+# with one of the user's own in place, both cells and the width stay as set.
+_theme_bar() {
+    local chosen=
+    case "${PROGRESS_BAR_FILLED:-}" in ''|'█'|"$1") ;; *) chosen=" PROGRESS_BAR_FILLED" ;; esac
+    case "${PROGRESS_BAR_EMPTY:-}" in ''|'░'|"$2") ;; *) chosen="$chosen PROGRESS_BAR_EMPTY" ;; esac
+    if [ -n "$chosen" ]; then
+        _THEME_OVERRIDES="$_THEME_OVERRIDES$chosen"
+        return 0
     fi
+    PROGRESS_BAR_FILLED=$1 PROGRESS_BAR_EMPTY=$2
+    [ -n "${3:-}" ] || return 0
+    [ "${PROGRESS_BAR_WIDTH:-}" != 8 ] || PROGRESS_BAR_WIDTH=
+    _theme_default PROGRESS_BAR_WIDTH "$3"
 }
 
 # Besides the settings, a theme may set these for the modules:
@@ -576,8 +583,7 @@ apply_theme() {
             _theme_default PROC_ICON procs
             _theme_default DOCKER_ICON docker
             _theme_default NODE_ICON node
-            _theme_replace PROGRESS_BAR_FILLED '█' '━'
-            _theme_replace PROGRESS_BAR_EMPTY '░' '─'
+            _theme_bar '━' '─'
             _THEME_DOCKER_ON=$STATUS_GREEN _THEME_DOCKER_OFF=-
             ;;
 
@@ -598,9 +604,8 @@ apply_theme() {
             _theme_default TIME_CLOCK_ICON '⏰'
             _theme_default BATTERY_CRITICAL_ICON '🚨'
             _theme_default MEMORY_ICON '🧮'
-            _theme_replace PROGRESS_BAR_FILLED '█' '🟪'
-            _theme_replace PROGRESS_BAR_EMPTY '░' '⬜'
-            _theme_replace PROGRESS_BAR_WIDTH 8 5
+            # Five, because these squares are two columns wide.
+            _theme_bar '🟪' '⬜' 5
             _THEME_DOCKER_ON=$STATUS_GREEN
             ;;
 
@@ -644,8 +649,7 @@ apply_theme() {
             _theme_default DOCKER_ICON $'\xef\x8c\x88'  # F308 docker
             _theme_default NODE_ICON $'\xee\x9c\x98'  # E718 nodejs_small
             _THEME_PROJECT_ICON=$'\xef\x86\xb2'  # F1B2 cube
-            _theme_replace PROGRESS_BAR_FILLED '█' '▰'
-            _theme_replace PROGRESS_BAR_EMPTY '░' '▱'
+            _theme_bar '▰' '▱'
             _THEME_DOCKER_ON=$STATUS_GREEN _THEME_DOCKER_OFF=-
             ;;
 

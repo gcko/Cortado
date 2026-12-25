@@ -239,7 +239,7 @@ assert_eq "nerd has a folder glyph" $'\xef\x81\xbc' "$(theme_default_icon direct
 assert_eq "minimal has no folder icon" "" "$(theme_default_icon directory minimal)"
 assert_eq "the status sample follows the theme" "🟢 · ✅ ✓" \
     "$(theme_status_glyph default) $(theme_status_glyph minimal) $(theme_status_glyph vibrant) $(theme_status_glyph nerd)"
-assert_eq "the sample bar follows the theme and a chosen cell" "███░░ ━━━── 🟪🟪🟪⬜⬜ ###▱▱" \
+assert_eq "the sample bar follows the theme and a chosen cell" "███░░ ━━━── 🟪🟪🟪⬜⬜ ###░░" \
     "$(theme_sample_bar) $(COLOR_THEME=minimal; theme_sample_bar) $(COLOR_THEME=vibrant; theme_sample_bar) $(
         COLOR_THEME=nerd PROGRESS_BAR_FILLED='#'; theme_sample_bar)"
 

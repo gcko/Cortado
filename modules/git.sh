@@ -274,6 +274,8 @@ ${git_porcelain}"
     if [ -z "$icon" ]; then
         result=${result# }
         case "$result" in --*|'[--]'*) result="git $result" ;; esac
+        # So would a file count alone. A branch name may start with a digit.
+        [ "$show_branch" = "true" ] || case "$result" in [0-9]*) result="git $result" ;; esac
     fi
     echo "$result"
 }
