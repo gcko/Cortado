@@ -181,7 +181,7 @@ The installer offers to restore the statusline you had before, and removes the `
 
 ## Contributing
 
-[AGENTS.md](AGENTS.md) is the contributor guide: architecture, coding conventions, tests and the checks to run before a pull request. Regression tests live in `tests/` and each runs on its own, for example `bash tests/test_utils.sh`.
+Start with [CONTRIBUTING.md](CONTRIBUTING.md). Report security problems privately, as [SECURITY.md](SECURITY.md) explains. [AGENTS.md](AGENTS.md) has the full rules: architecture, coding conventions, tests and the checks to run before a pull request. Regression tests live in `tests/` and each runs on its own, for example `bash tests/test_utils.sh`.
 
 ## Credits
 

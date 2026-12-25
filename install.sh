@@ -813,12 +813,19 @@ interactive_display_preferences() {
     print_success "Separator: '$SEPARATOR_CHAR'"
 
     # Color theme
-    interactive_choice "Color Theme:" \
-        "Default|Standard emoji (🟢🟡🔴)" \
-        "Monochrome|ASCII labels and indicators ([OK] [WARN])"
+    # The last three only change icons, so an install without emoji does not offer them.
+    local themes=("Default|Standard emoji (🟢🟡🔴)" "Monochrome|ASCII labels and indicators ([OK] [WARN])")
+    if [ "$USE_EMOJI" = "true" ]; then
+        themes+=("Minimal|No icons, short words (· ! !! !!!)" "Vibrant|Brighter emoji (✅ 🔔 🔥 🚨)" \
+            "Nerd|Nerd Font icons (needs a Nerd Font in your terminal)")
+    fi
+    interactive_choice "Color Theme:" "${themes[@]}"
 
     case "$CHOICE_RESULT" in
         1) COLOR_THEME="monochrome" ;;
+        2) COLOR_THEME="minimal" ;;
+        3) COLOR_THEME="vibrant" ;;
+        4) COLOR_THEME="nerd" ;;
         *) COLOR_THEME="default" ;;
     esac
     print_success "Color theme: $COLOR_THEME"
