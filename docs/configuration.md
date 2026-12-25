@@ -122,6 +122,25 @@ The installer and `cortado config` set these for you:
 
 Existing configs can still use the `minimal`, `vibrant` or `nerd` themes. With the shipped display settings they look like `default`.
 
+## ASCII mode
+
+With `USE_ICONS="false"` or the `monochrome` theme, the line is ASCII apart from the progress bar. Module icons become labels such as `DIR:`, and status marks become `[OK]`, `[WARN]`, `[MED]`, `[HIGH]` and `[CRIT]`, also when `STATUS_STYLE` is `emoji` or `dots`. The other marks change like this:
+
+| With icons | In ASCII mode |
+|---|---|
+| `(78k→⚡)` | `(78k->compact)` |
+| Git `●` and `✓` | `*` and `S` (`+` stays) |
+| `🚀` and `🔨` after the project type | `(dev)` and `(build)` |
+| `🔋 100% ⚡` | `BAT: 100% CHG` |
+| `⚡12ktpm` | `12ktpm` |
+| `✦ On · high` | `THINK: On (high)` |
+| `62°C` | `62C` |
+| `☀️ 72°F` | `clear 72F` |
+
+The weather condition reads `clear`, `partly cloudy`, `cloudy`, `fog`, `rain`, `light rain`, `heavy snow`, `light snow` or `storm`, and `--` for any other symbol.
+
+Text that is yours or your system's is printed as it is: folder, branch, model and network names, your `SEPARATOR`, labels and date formats, and month or AM/PM names from your locale. For the marks in the table and the status marks, Cortado replaces only its own glyph, so one you set yourself, such as `GIT_SYMBOL_STAGED` or `BATTERY_CHARGING_ICON`, is kept. The icon in front of a segment, such as `DIRECTORY_ICON`, is always replaced by its label, and the `monochrome` theme always prints its own status labels.
+
 ## All settings
 
 The common settings, with their defaults:
@@ -137,6 +156,7 @@ STATUS_STYLE="emoji"           # "emoji", "ascii" or "dots"
 
 # Custom status indicators, used when STATUS_STYLE="emoji".
 # The monochrome theme sets STATUS_STYLE="ascii" and USE_ICONS="false".
+# With USE_ICONS="false" the four below print as labels unless you change them.
 STATUS_GREEN="🟢"
 STATUS_YELLOW="🟡"
 STATUS_ORANGE="🟠"             # Rate limits use the fourth, orange level

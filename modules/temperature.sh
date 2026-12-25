@@ -98,7 +98,9 @@ module_temperature() {
         fi
     fi
 
-    local result="$icon ${display_temp}°${units}"
+    local degree="°"
+    [ "${USE_ICONS:-true}" = "true" ] || degree=
+    local result="$icon ${display_temp}${degree}${units}"
 
     if [ "$show_status" = "true" ]; then
         local status_ind=$(get_status "$display_temp" "$warn_thresh" "$crit_thresh")

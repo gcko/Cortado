@@ -17,7 +17,8 @@
 #   WEATHER_LOCATION   - Location in user config (default: auto-detect)
 #   WEATHER_UNITS      - User config units: "m" (metric), "u" (US), "M" (metric wind) (default: u)
 #   WEATHER_SHOW_TEMP  - Show temperature (default: true)
-#   WEATHER_SHOW_COND  - Show condition icon (default: true)
+#   WEATHER_SHOW_COND  - Show condition icon (default: true); a word with
+#                        USE_ICONS=false
 #   WEATHER_CACHE_TTL  - User config cache duration in seconds (default: 1800, minimum: 1)
 # Project config can set the display options above or set MODULE_WEATHER=false.
 # =============================================================================
@@ -26,6 +27,23 @@ _weather_fields() {
     local LC_ALL=C
     local pattern='^([^[:alnum:][:space:][:cntrl:]+-]+)[[:blank:]]*([+-]?[0-9]{1,3}°[CF])$'
     [[ "$1" =~ $pattern ]]
+}
+
+# The words for each symbol wttr.in's %c prints. Its "unknown" mark and any
+# symbol not listed read "--", so no condition never passes for a clear sky.
+_weather_words_reply() {
+    case "$1" in
+        *☀*) REPLY=clear ;;
+        *⛅*) REPLY='partly cloudy' ;;
+        *☁*) REPLY=cloudy ;;
+        *🌫*) REPLY=fog ;;
+        *🌧*) REPLY=rain ;;
+        *🌦*) REPLY='light rain' ;;
+        *❄*) REPLY='heavy snow' ;;
+        *🌨*) REPLY='light snow' ;;
+        *🌩*|*⛈*) REPLY=storm ;;
+        *) REPLY=-- ;;
+    esac
 }
 
 _weather_probe() (
@@ -71,6 +89,10 @@ module_weather() {
     fi
 
     local cond="${BASH_REMATCH[1]}" temp="${BASH_REMATCH[2]#+}"
+    if [ "${USE_ICONS:-true}" != true ]; then
+        _weather_words_reply "$cond"; cond=$REPLY
+        temp=${temp/°/}
+    fi
     if [ "$show_temp" = true ] && [ "$show_cond" = true ]; then
         printf '%s %s\n' "$cond" "$temp"
     elif [ "$show_temp" = true ]; then
