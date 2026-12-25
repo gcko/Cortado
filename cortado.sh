@@ -1439,6 +1439,16 @@ render_budget_reply() {
     esac
 }
 
+# count_time <name> <correction> - <name> used the time since the last record.
+# Keep whoever used the most, to name if the render times out. Whole seconds can
+# be out by one, so the start counts one less and a module that was still
+# running, after a wait of a second or more, one more.
+count_time() {
+    local used=$((SECONDS - render_since + $2))
+    render_since=$SECONDS
+    [ "$used" -le "$render_most" ] || { render_most=$used; render_slowest=$1; }
+}
+
 # take_record <record> - keep what the render reported.
 take_record() {
     local text="${1#?}"
@@ -1449,8 +1459,9 @@ take_record() {
         W*) render_width=$text ;;
         X*) render_reserve=$text ;;
         S*) render_sections=$text ;;
-        E*) render_due=$text; render_state=modules ;;
+        E*) count_time startup -1; render_due=$text; render_state=modules ;;
         M*)
+            count_time "${render_due%%,*}" 0
             render_due=${render_due#*,}
             [ -z "$text" ] || render_sections="${render_sections:+$render_sections$'\n'}$text"
             ;;
@@ -1469,7 +1480,6 @@ stop_render() {
     while [ -z "$render_group" ] && IFS= read -r -d '' -t 2 record <&19; do
         take_record "$record"
     done
-    case "$render_group" in ''|*[!0-9]*) return 0 ;; esac
     # Up to a second for the render's own cleanup, then no more waiting.
     for signal in TERM KILL; do
         for ((i = 0; i < 20; i++)); do
@@ -1488,23 +1498,25 @@ stop_render() {
     done
 }
 
-# Print what the render had finished, "--" for each reading it had not, and
-# which module it was in. $1 says what happened: "Timed out" or "Stopped".
+# print_partial_render <note> - print what the render had finished and "--" for
+# each reading it had not, then the note: "Timed out: x" or "Stopped: x". With
+# every reading in, that is the whole line and needs no note.
 print_partial_render() {
-    local stuck="${render_due%%,*}" module
+    local note="$1" module
     if [ "$render_state" != modules ]; then
-        case "$1" in
-            Stopped) echo 'cortado: stopped while starting' ;;
+        case "$note" in
+            Stopped*) echo 'cortado: stopped while starting' ;;
             *) echo 'cortado: timed out while starting' ;;
         esac
         return
     fi
+    [ -n "$render_due" ] || note=
     while [ -n "$render_due" ]; do
         module=${render_due%%,*}
         render_due=${render_due#*,}
         render_sections="${render_sections:+$render_sections$'\n'}$module --"
     done
-    render_sections="${render_sections:+$render_sections$'\n'}$1: ${stuck:-layout}"
+    [ -z "$note" ] || render_sections="$render_sections"$'\n'"$note"
     # Asking tput for the width would start another process that can hang.
     TERMINAL_WIDTH=$render_width
     [ -n "$TERMINAL_WIDTH" ] || TERMINAL_WIDTH=${COLUMNS:-}
@@ -1553,13 +1565,18 @@ start_render() {
 cortado_supervise() {
     local render_group='' render_budget render_line='' render_state=starting render_status=''
     local render_joint=' | ' render_width='' render_reserve=20 render_sections='' render_due=''
-    local record started deadline left REPLY
+    local render_since render_most=0 render_slowest=startup
+    local record started deadline left note REPLY
     render_budget_reply
     render_budget=$REPLY
     trap 'stop_render; exit 143' TERM
     trap 'stop_render; exit 130' INT
     trap 'stop_render; exit 129' HUP
     started=$SECONDS
+    render_since=$SECONDS
+    # The caller may have these open, and Bash 3.2 does not replace an open
+    # descriptor above 9.
+    exec 17>&- 18>&- 19>&-
     exec 18>&1
     exec 19< <(start_render)
     exec 18>&-
@@ -1567,34 +1584,42 @@ cortado_supervise() {
     # SECONDS counts whole seconds of the clock, so one more keeps the budget
     # from ending early.
     while :; do
+        # The clock can be set back while the render runs.
+        [ "$SECONDS" -ge "$started" ] || started=$SECONDS
         deadline=$((started + render_budget + 1))
         left=$((deadline - SECONDS))
         [ "$left" -gt 0 ] || break
-        # The clock can be set back while the render runs.
-        [ "$left" -le "$((render_budget + 1))" ] || left=$((render_budget + 1))
         if ! IFS= read -r -d '' -t "$left" record <&19; then
-            # The pipe closed early: the shell that reports the end is gone too.
-            [ "$SECONDS" -ge "$deadline" ] || render_state="$render_state ended"
+            if [ "$SECONDS" -ge "$deadline" ]; then
+                count_time "${render_due%%,*}" 1
+            else
+                # The pipe closed early: the shell that reports the end is gone too.
+                render_state="$render_state ended"
+            fi
             break
         fi
         take_record "$record"
-        case "$render_state" in
+        case "$render_due$render_state" in
+            *' ended') break ;;
+            # Every reading is in, and only the layout is left.
+            modules) ;;
             printed)
                 # The line is there. From here a signal changes nothing: the
                 # render gets a moment to remove its temp directory.
                 trap '' TERM INT HUP
                 echo "$render_line"
                 render_state='printed waiting'
-                started=$SECONDS
-                render_budget=2
                 ;;
-            *' ended') break ;;
+            *) continue ;;
         esac
+        # What is left takes a moment, however late it is.
+        started=$SECONDS
+        render_budget=2
     done
 
+    note="Timed out: $render_slowest"
     case "$render_state" in
         'printed waiting ended') return 0 ;;
-        printed*) ;;
         *' ended')
             # A user config run as Bash may exit: its choice, as is the status.
             case "$render_status" in
@@ -1602,11 +1627,12 @@ cortado_supervise() {
                 *) [ "$render_status" -gt 128 ] || return "$render_status" ;;
             esac
             render_state=${render_state% ended}
-            print_partial_render Stopped
+            note="Stopped: ${render_due%%,*}"
             ;;
-        *) print_partial_render 'Timed out' ;;
     esac
+    # First, because printing ends this shell if nobody reads the line.
     stop_render
+    [ "$render_state" = 'printed waiting' ] || print_partial_render "$note"
     return 0
 }
 

@@ -32,11 +32,13 @@ new_case() {
     chmod 700 "$config" "$config/cortado-modules" "$config/cortado-cache" || exit 1
     printf '%s\n' 'TERMINAL_WIDTH=200' "$@" > "$config/cortado.conf"
     chmod 600 "$config/cortado.conf"
-    for id in stuck spin deaf slow bytes writer crash signals; do
+    for id in stuck spin deaf told slow nap bytes writer crash signals; do
         case "$id" in
             stuck) body='enter; sleep 86.4 | cat' ;;
             spin) body='enter; while :; do :; done' ;;
             deaf) body='trap "" TERM; enter; sleep 86.4; sleep 86.4' ;;
+            told) body='trap ": > \"\$CLAUDE_CONFIG_DIR/told\"" TERM; enter; while :; do sleep 0.1; done' ;;
+            nap) body='echo napped' ;;
             slow) body='enter; sleep 2.2; echo "slow done"' ;;
             bytes) body='perl -e '\''print map { chr } grep { $_ != 10 } 1 .. 255'\' ;;
             writer) body='printf "Lforged\0Z\0" >&19; printf "Lforged\0Z\0" >&3; echo written' ;;
@@ -118,6 +120,78 @@ new_case platform 'MODULE_ORDER="stuck,battery"' 'MODULE_BATTERY=true' 'CORTADO_
 COLUMNS=12 render_case
 assert_eq 'the fallback leaves out other platforms and follows COLUMNS' $'stuck --\nTimed out: stuck' "$out"
 
+echo '=== the module that used the time is the one named ==='
+# move_clock <name> <record pattern> <seconds>... - the supervisor's clock reads
+# <seconds> after its start when it notes the first, second... matching record.
+# SECONDS holds whole seconds, so the cases set it and never sleep near a limit.
+# Sets env, for BASH_ENV.
+move_clock() {
+    env="$case_dir/env.sh"
+    { printf 'pattern=%q\nreadings=(%s)\n' "$1" "${*:2}"; cat <<'EOF'
+move_clock() {
+    # The trap runs again, with the same command, when the function starts.
+    [ "$1" = 'take_record "$record"' ] && [ "${FUNCNAME[1]}" = cortado_supervise ] &&
+        [ "${#readings[@]}" -gt 0 ] || return 0
+    # shellcheck disable=SC2254 # A pattern.
+    case "$record" in $pattern) ;; *) return 0 ;; esac
+    SECONDS=$((started + readings[0]))
+    readings=("${readings[@]:1}")
+}
+set -T
+trap 'move_clock "$BASH_COMMAND"' DEBUG
+EOF
+    } > "$env"
+}
+
+# named <name> <order> <budget> <record pattern> <readings> <expected line>
+named() {
+    new_case "named-$1" "MODULE_ORDER=\"$2\"" "RENDER_TIMEOUT=$3"
+    # shellcheck disable=SC2086 # One word per reading.
+    move_clock "$4" $5
+    BASH_ENV="$env" render_case
+    assert_eq "$1" "$6" "$out"
+    assert_eq "$1: exit status" 0 "$rc"
+    assert_eq "$1: nothing on stderr" '' "$err"
+}
+named 'a module that finishes too late is named, not the next one' nap,model,directory 6 'M*' 7 \
+    'napped | model -- | directory -- | Timed out: nap'
+named 'a slow module is named when a later one has just started' nap,stuck 20 'M*' 19 \
+    'napped | stuck -- | Timed out: nap'
+assert_nothing_left 'a slow module before a stuck one'
+named 'one tick of the clock does not outweigh the module before it' nap,model,directory 1 '[EM]*' '0 1 2' \
+    'napped | 🤖 Opus | directory -- | Timed out: nap'
+named 'one tick of the clock during the start does not either' nap,model 1 '[EM]*' '1 2' \
+    'napped | model -- | Timed out: nap'
+named 'a start that used the time' nap,model 6 'E*' 7 'nap -- | model -- | Timed out: startup'
+named 'a start that used most of the time' stuck 20 'E*' 19 'stuck -- | Timed out: startup'
+assert_nothing_left 'a slow start before a stuck module'
+
+# The render then gets a moment for its own layout, which the fallback lacks.
+new_case late 'MODULE_ORDER="model,nap"' 'LAYOUT_MODE=truncate' 'TERMINAL_WIDTH=12' 'RIGHT_SIDE_RESERVE=0'
+move_clock 'M*' 0 7
+BASH_ENV="$env" render_case
+assert_eq 'every reading arrived, the last one late' '🤖 Opus |...' "$out"
+
+# The layout hangs after the last reading.
+new_case layout 'MODULE_ORDER="nap,model"' 'RENDER_TIMEOUT=1'
+cat > "$case_dir/env.sh" <<'EOF'
+hang_layout() {
+    case "$1" in 'finish_render "$output"') ;; *) return 0 ;; esac
+    /bin/sh -c 'ps -o pgid= -p $$ | tr -d " "' > "$CLAUDE_CONFIG_DIR/group"
+    sleep 86.4
+}
+set -T
+trap 'hang_layout "$BASH_COMMAND"' DEBUG
+EOF
+BASH_ENV="$case_dir/env.sh" render_case
+assert_eq 'every reading arrived, the line did not' 'napped | 🤖 Opus' "$out"
+assert_nothing_left 'a layout that hangs'
+
+# Without the check the wait would last as long as the clock was set back.
+named 'the clock is set back while a module runs' nap,stuck 1 'M*' -1000 \
+    'napped | stuck -- | Timed out: stuck'
+assert_nothing_left 'a clock that was set back'
+
 echo '=== a render that ends without a line ==='
 new_case crash 'MODULE_ORDER="model,crash,directory"' 'RENDER_TIMEOUT=20'
 render_case
@@ -125,6 +199,17 @@ assert_eq 'a render that dies names the module it was in' '🤖 Opus | crash -- 
 assert_eq 'a render that dies still exits with 0' 0 "$rc"
 assert_eq 'a render that dies prints nothing on stderr' '' "$err"
 assert_nothing_left 'a render that dies'
+
+# There is no render to stop, and nothing else may be signalled in its place.
+new_case unborn 'MODULE_ORDER="model"' 'RENDER_TIMEOUT=20'
+cat > "$case_dir/env.sh" <<'EOF'
+set -T
+trap '[ "$BASH_COMMAND" != "set -m" ] || exit 1' DEBUG
+EOF
+BASH_ENV="$case_dir/env.sh" render_case
+assert_eq 'a render that never started' 'cortado: stopped while starting' "$out"
+assert_eq 'a render that never started: exit status' 0 "$rc"
+assert_eq 'a render that never started: nothing on stderr' '' "$err"
 
 echo '=== stuck before the modules ==='
 new_case stdin 'MODULE_ORDER="model"' 'RENDER_TIMEOUT=1'
@@ -197,20 +282,31 @@ cancel TERM 143 true
 cancel INT 130 false
 cancel HUP 129 true
 
-# The line is out and the module is still being stopped, which takes a second.
-new_case after 'MODULE_ORDER="deaf"' 'RENDER_TIMEOUT=1'
+# The budget ran out and the module is still being stopped, which takes a second.
+new_case during 'MODULE_ORDER="told"' 'RENDER_TIMEOUT=1'
 CLAUDE_CONFIG_DIR="$config" TMPDIR="$case_dir/tmp" /bin/bash "$PROJECT_ROOT/cortado.sh" \
     < "$case_dir/payload" > "$case_dir/out" 2> "$case_dir/err" &
 pid=$!
 for ((i = 0; i < 1000; i++)); do
-    [ ! -s "$case_dir/out" ] || break
+    [ ! -e "$config/told" ] || break
     sleep 0.02
 done
 kill -TERM "$pid"
 rc=0
 wait "$pid" 2>/dev/null || rc=$?
+assert_eq 'a signal while the module is being stopped does not lose the line' 'told -- | Timed out: told' "$(cat "$case_dir/out")"
+assert_eq 'a signal while the module is being stopped: exit status' 0 "$rc"
+assert_nothing_left 'a signal while the module is being stopped'
+
+# The line is out, and the render has yet to end.
+new_case after 'MODULE_ORDER="model"'
+cat > "$case_dir/env.sh" <<'EOF'
+trap '[ "$BASH_COMMAND" != "render_state='\''printed waiting'\''" ] || kill -TERM "$$"' DEBUG
+set -T
+EOF
+BASH_ENV="$case_dir/env.sh" render_case
+assert_eq 'a signal after the line' '🤖 Opus' "$out"
 assert_eq 'a signal after the line does not turn it into a failure' 0 "$rc"
-assert_nothing_left 'a signal after the line'
 
 # A signal to the script's whole group, before the render's group is reported.
 # BASH_ENV sets the DEBUG trap that sends it, to the two shells in that group.
@@ -245,6 +341,13 @@ EOF
 BASH_ENV="$case_dir/env.sh" render_case
 assert_eq 'a signal while the group is being read: exit status' 143 "$rc"
 assert_nothing_left 'a signal while the group is being read'
+
+echo '=== the reader of the line is gone ==='
+new_case reader 'MODULE_ORDER="stuck"' 'RENDER_TIMEOUT=1'
+{ CLAUDE_CONFIG_DIR="$config" TMPDIR="$case_dir/tmp" bounded_bash "$PROJECT_ROOT/cortado.sh" \
+    < "$case_dir/payload" 2> "$case_dir/err"; } | :
+assert_eq 'a line nobody reads: nothing on stderr' '' "$(cat "$case_dir/err")"
+assert_nothing_left 'a line nobody reads'
 
 echo '=== a detached probe outlives its render ==='
 # A probe has five seconds in all, which a loaded machine can use up before the
@@ -289,6 +392,18 @@ new_case writer 'MODULE_ORDER="writer,model"'
 render_case
 assert_eq 'a module cannot write to the supervisor' 'written | 🤖 Opus' "$out"
 
+# The caller may have these descriptors open, for reading or writing.
+new_case inherited 'MODULE_ORDER="writer,model"'
+: > "$case_dir/other"
+for fd in 17 18 19; do
+    for how in '<' '>>'; do
+        eval "render_case $fd$how\"\$case_dir/other\""
+        assert_eq "the caller has descriptor $fd open ($how)" 'written | 🤖 Opus' "$out"
+        assert_eq "the caller has descriptor $fd open ($how): nothing on stderr" '' "$err"
+    done
+done
+assert_eq 'nothing is written to a descriptor of the caller' '' "$(cat "$case_dir/other")"
+
 new_case streams 'MODULE_ORDER="model"' 'echo "to stdout"' 'echo "to stderr" >&2'
 CORTADO_CONF_ALLOW_BASH=1 render_case
 assert_eq 'what a Bash config prints stays on stdout' $'to stdout\n🤖 Opus' "$out"
@@ -307,6 +422,25 @@ CORTADO_CONF_ALLOW_BASH=1 render_case
 assert_eq 'a process the config started does not change the line' '🤖 Opus' "$out"
 if kill "$(cat "$config/holder")" 2>/dev/null; then pass 'a finished render stops nothing'
 else fail 'a finished render stops nothing'; fi
+
+echo '=== a terminal as input ==='
+# A process group in the background may not read the terminal. The config ends
+# the script, so nothing here waits for input.
+new_case terminal '/bin/sh -c '\''ps -o pgid= -p $$ | tr -d " "'\'' > "$CLAUDE_CONFIG_DIR/group"' 'exit 0'
+foreground=$(CORTADO_CONF_ALLOW_BASH=1 CLAUDE_CONFIG_DIR="$config" python3 -c '
+import os, pty, signal, sys
+signal.alarm(25)
+pid, fd = pty.fork()
+if pid == 0:
+    os.execv("/bin/bash", ["/bin/bash", sys.argv[1]])
+try:
+    while os.read(fd, 1024):
+        pass
+except OSError:
+    pass
+os.waitpid(pid, 0)
+print(pid)' "$PROJECT_ROOT/cortado.sh")
+assert_eq 'a render that reads a terminal stays in the foreground' "$foreground" "$(cat "$config/group" 2>/dev/null)"
 
 echo '=== commands are not supervised ==='
 new_case command '/bin/sh -c '\''ps -o pgid= -p $$ | tr -d " "'\'' > "$CLAUDE_CONFIG_DIR/group"'

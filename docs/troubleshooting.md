@@ -50,15 +50,16 @@ The sections below cover the same problems in more detail.
 
 ## The line ends in `Timed out`
 
-Cortado gives each statusline 6 seconds. When they run out, it prints the readings it has, `--` for the rest, and the module it was waiting for:
+Cortado gives each statusline 6 seconds. When they run out, it prints the readings it has, `--` for the rest, and the module that took the most time:
 
 ```
 📁 app | 📊 ██░░░░░░ 25% 🟢 (110k→⚡) | git -- | model -- | Timed out: git
 ```
 
-It then stops that attempt, and the next update tries again. If the same module keeps timing out, find out why its command is slow (`git status` in a very large repository, for example), turn the module off, or give it longer with `RENDER_TIMEOUT` in your own `cortado.conf`. A project config can't change this setting.
+The attempt is stopped, and nothing it was still working on is kept. A reading that always needs longer than `RENDER_TIMEOUT`, such as `git status` in a very large repository, therefore never appears, however often the statusline updates. To fix that, raise `RENDER_TIMEOUT` in your own `cortado.conf` (up to 60 seconds) or turn that module off. A project config can't change this setting.
 
 - `Stopped: git` in place of `Timed out: git` means the attempt ended early, usually because something killed it.
+- `Timed out: startup` means the time went before the first module ran, for example on a slow config or a busy machine.
 - `cortado: timed out while starting` means Cortado got stuck before it reached any module, for example in a user config run as Bash.
 
 ## `Config refused` or `Config partly read`
