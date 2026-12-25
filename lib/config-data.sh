@@ -361,6 +361,9 @@ load_config_data() {
     read_config_kv "$1" trusted_config_apply : config_record_unread 2>/dev/null
 }
 
+# The debug log and cortado config --show print this while the opt-in is on.
+_CORTADO_CONF_BASH_DEPRECATED='CORTADO_CONF_ALLOW_BASH=1 is deprecated and goes away in 3.0.0: run cortado config --migrate --dry-run to list the lines to change.'
+
 # True only when the environment Cortado started with exported the opt-in as 1.
 # Call before reading any config: a config file can never turn it on.
 config_bash_opt_in_from_env() {

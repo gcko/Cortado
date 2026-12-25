@@ -225,6 +225,8 @@ marker_absent() {
     if [ -e "$sb/marker" ]; then fail "$1"; else pass "$1"; fi
 }
 
+assert_file_not_contains() { if grep -q "$2" "$3"; then fail "$1"; else pass "$1"; fi; }
+
 marker_present() {
     if [ -e "$sb/marker" ]; then pass "$1"; else fail "$1"; fi
 }
@@ -268,6 +270,29 @@ user_config "${base[@]}"
 printf '%s\n' 'MODEL_ICON="$(touch "$MARK")X"' >> "$tree/cortado.conf"
 render env CORTADO_CONF_ALLOW_BASH=1 > /dev/null
 marker_absent 'the packaged config is never sourced, even with the opt-in'
+
+# The opt-in ends in 3.0.0. Only the debug log and cortado config --show say so.
+deprecated='CORTADO_CONF_ALLOW_BASH=1 is deprecated and goes away in 3.0.0: run cortado config --migrate --dry-run to list the lines to change.'
+new_sandbox
+user_config "${base[@]}" 'MODEL_ICON="$(echo X)"'
+assert_eq 'the opt-in adds nothing to the line' 'X Opus' "$(render env CORTADO_CONF_ALLOW_BASH=1)"
+assert_eq 'the opt-in adds nothing to stderr' '' "$(cat "$sb/stderr")"
+assert_rc 'the opt-in writes no log without debug mode' 1 test -e "$sb/cortado.log"
+
+new_sandbox
+user_config "${base[@]}" 'if true; then DEBUG_MODE=true; fi'
+assert_eq 'debug mode adds no opt-in notice to the line' '🤖 Opus' "$(render env CORTADO_CONF_ALLOW_BASH=1)"
+assert_eq 'debug mode adds no opt-in notice to stderr' '' "$(cat "$sb/stderr")"
+assert_eq 'a Bash config that turns on debug mode logs the end of the opt-in once' 1 \
+    "$(grep -cF "$deprecated" "$sb/cortado.log")"
+
+for value in '' 0 true 11; do
+    new_sandbox
+    user_config "${base[@]}" 'DEBUG_MODE=true' 'GIT_FOO=1'
+    render env CORTADO_CONF_ALLOW_BASH="$value" > /dev/null
+    assert_file_contains "debug mode logs with the opt-in set to '$value'" 'GIT_FOO is not' "$sb/cortado.log"
+    assert_file_not_contains "the log does not mention an opt-in set to '$value'" ALLOW_BASH "$sb/cortado.log"
+done
 
 for opt_in in 'CORTADO_CONF_ALLOW_BASH=1' 'export CORTADO_CONF_ALLOW_BASH=1' "CORTADO_CONF_ALLOW_BASH='1'"; do
     new_sandbox
@@ -355,10 +380,21 @@ show=$(CORTADO_CONF_ALLOW_BASH=1 CLAUDE_CONFIG_DIR="$sb" MARK="$sb/marker" /bin/
 marker_absent 'config --show under the opt-in does not run a refused file'
 assert_contains 'config --show says a refused file is inactive' 'inactive' "$show"
 assert_not_contains 'config --show does not call a refused file sourced' 'sourced as Bash' "$show"
+assert_contains 'config --show says the opt-in ends for a refused file too' "$deprecated" "$show"
 new_sandbox
 user_config "${base[@]}"
 show=$(CORTADO_CONF_ALLOW_BASH=1 CLAUDE_CONFIG_DIR="$sb" /bin/bash "$tree/cortado.sh" config --show 2>&1)
 assert_contains 'config --show names the opt-in for a trusted file' 'sourced as Bash' "$show"
+assert_contains 'config --show says when the opt-in ends' "$deprecated" "$show"
+show=$(cd "$project" && CORTADO_CONF_ALLOW_BASH=1 CLAUDE_CONFIG_DIR="$sb" /bin/bash "$tree/cortado.sh" config --project --show 2>&1)
+assert_contains 'config --project --show still works under the opt-in' 'MODULE_ORDER=model' "$show"
+assert_not_contains 'config --project --show leaves out the opt-in, which never applies to it' ALLOW_BASH "$show"
+show=$(CORTADO_CONF_ALLOW_BASH=true CLAUDE_CONFIG_DIR="$sb" /bin/bash "$tree/cortado.sh" config --show 2>&1)
+assert_not_contains 'config --show does not mention an opt-in that is off' ALLOW_BASH "$show"
+new_sandbox
+show=$(CORTADO_CONF_ALLOW_BASH=1 CLAUDE_CONFIG_DIR="$sb" /bin/bash "$tree/cortado.sh" config --show 2>&1)
+assert_contains 'config --show says when the opt-in ends without a user config' "$deprecated" "$show"
+assert_not_contains 'config --show does not call a missing file sourced' 'sourced as Bash' "$show"
 
 new_sandbox
 user_config "${base[@]}" 'MODEL_ICON="$(touch "$MARK")"' 'f() { touch "$MARK"; }' \
@@ -436,7 +472,6 @@ assert_eq 'config --set refuses a value of the wrong type' 2 "$rc"
 rc=0
 CLAUDE_CONFIG_DIR="$sb" /bin/bash "$tree/cortado.sh" config --set CORTADO_CONF_ALLOW_BASH=1 > /dev/null 2>&1 || rc=$?
 assert_eq 'config --set refuses the opt-in' 2 "$rc"
-assert_file_not_contains() { if grep -q "$2" "$3"; then fail "$1"; else pass "$1"; fi; }
 assert_file_not_contains 'the opt-in never reaches the user config' CORTADO_CONF_ALLOW_BASH "$sb/cortado.conf"
 
 echo "=== user modules ==="
