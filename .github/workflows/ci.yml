@@ -187,6 +187,13 @@ jobs:
         continue-on-error: true
         run: /bin/bash tests/all_modules_timing.sh
 
+      # install.sh, a render through the statusLine it wrote, --update against a
+      # fake release and --uninstall, in a sandbox home. The suites run this
+      # too; the step of its own shows each assertion in the job log.
+      - name: Install, update and uninstall end to end
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' && matrix.jq != 'apple' }}
+        run: /bin/bash tests/test_install_e2e.sh
+
       # The Apple jq job skips its suites when a pull request changes nothing
       # they depend on. The job itself still completes, and any doubt (no
       # decision, a push, an unknown file) runs them.

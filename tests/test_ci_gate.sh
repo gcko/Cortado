@@ -179,6 +179,14 @@ assert_eq 'the decision gets the real event name' '          EVENT_NAME: ${{ git
 assert_eq 'the decision passes that event name on' \
     '        run: /bin/bash tests/ci-apple-jq.sh "$EVENT_NAME" "$BASE_SHA" >> "$GITHUB_OUTPUT"' \
     "$(printf '%s\n' "$scope_step" | grep -E '^ *run:')"
+# The installer's end-to-end run has its own step, so the job log shows what
+# it checked. It runs on macOS and Ubuntu and is never tolerated.
+e2e_step=$(step 'Install, update and uninstall end to end')
+assert_eq 'the installer runs end to end on macOS and Ubuntu' \
+    "        if: \${{ !cancelled() && steps.tools.outcome == 'success' && matrix.jq != 'apple' }}" \
+    "$(printf '%s\n' "$e2e_step" | grep -E '^ *if:')"
+assert_eq 'the end-to-end step runs the installer scenario' '        run: /bin/bash tests/test_install_e2e.sh' \
+    "$(printf '%s\n' "$e2e_step" | grep -E '^ *run:')"
 # A tolerated failure reads as success, so only the cache and timing steps may.
 tolerated=$(awk '/^ *#/ { next }
     /^  [^ ]/ { name = $0; sub(/^ +/, "", name) }
