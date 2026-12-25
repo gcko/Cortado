@@ -1054,12 +1054,12 @@ format_cooldown() {
 }
 
 # Format seconds into human-readable time (e.g., "2h 15m" or "3d 5h")
-format_time_remaining() {
+format_time_remaining_reply() {
     local seconds
     safe_int_reply "$1" 0; seconds=$REPLY
 
     if [ "$seconds" -le 0 ]; then
-        echo "now"
+        REPLY=now
         return
     fi
 
@@ -1068,12 +1068,17 @@ format_time_remaining() {
     local minutes=$(((seconds % 3600) / 60))
 
     if [ "$days" -gt 0 ]; then
-        echo "${days}d ${hours}h"
+        REPLY="${days}d ${hours}h"
     elif [ "$hours" -gt 0 ]; then
-        echo "${hours}h ${minutes}m"
+        REPLY="${hours}h ${minutes}m"
     else
-        echo "${minutes}m"
+        REPLY="${minutes}m"
     fi
+}
+
+format_time_remaining() {
+    format_time_remaining_reply "$@"
+    echo "$REPLY"
 }
 
 # =============================================================================

@@ -180,6 +180,63 @@ assert_eq "custom warning threshold is honored"           "[WARN]" "$(RATE_WARNI
 assert_eq "below the custom warning threshold -> empty"   ""       "$(RATE_WARNING_THRESHOLD=50 _get_projection_status 40)"
 assert_eq "disabled beats a critical projection"          ""       "$(RATE_SHOW_PROJECTION=false _get_projection_status 150)"
 
+# -----------------------------------------------------------------------------
+# _read_usage_windows <history file> <5h reset> <7d reset>
+# One read of the history file gives each window the first and last of its final
+# 10 (5h) or 50 (7d) rows. The pipelines it replaced are the reference (#121).
+# -----------------------------------------------------------------------------
+echo "=== _read_usage_windows Tests ==="
+WINDOW_DIR=$(mktemp -d "${TMPDIR:-/tmp}/cortado-windows.XXXXXX")
+FIVE=2027-01-15T11:20:00Z
+SEVEN=2027-01-20T00:00:00Z
+
+# window_rows <count> <eol> - rows of both windows, between rows of older ones.
+window_rows() {
+    local i
+    printf '1000,1,1,2026-01-01T00:00:00Z,2026-01-01T00:00:00Z%b' "$2"
+    for ((i = 1; i <= $1; i++)); do
+        printf '%d,%d,%d,%s,%s%b' "$((2000 + i))" "$i" "$((i * 2))" "$FIVE" "$SEVEN" "$2"
+    done
+    printf '\n\n3000,3,3,other,other%b' "$2"
+}
+
+check_windows() {
+    local desc="$1" file="$2" reset count row expected actual
+    local window_5h_first window_5h_last window_7d_first window_7d_last
+    window_5h_first='' window_5h_last='' window_7d_first='' window_7d_last=''
+    _read_usage_windows "$file" "$FIVE" "$SEVEN"
+    expected=
+    for reset in "$FIVE:10" "$SEVEN:50"; do
+        count=${reset##*:}
+        row=$(grep -F "${reset%:*}" "$file" 2>/dev/null | tail -"$count")
+        expected="$expected[$(echo "$row" | head -1)][$(echo "$row" | tail -1)]"
+    done
+    actual="[$window_5h_first][$window_5h_last][$window_7d_first][$window_7d_last]"
+    assert_eq "$desc" "$expected" "$actual"
+}
+
+for count in 0 1 9 10 11 49 50 51 120; do
+    window_rows "$count" '\n' > "$WINDOW_DIR/rows"
+    check_windows "$count matching rows" "$WINDOW_DIR/rows"
+done
+window_rows 12 '\r\n' > "$WINDOW_DIR/crlf"
+check_windows "CRLF rows keep their carriage returns" "$WINDOW_DIR/crlf"
+printf '5,1,2,%s,%s\n6,3,4,%s,%s' "$FIVE" "$SEVEN" "$FIVE" "$SEVEN" > "$WINDOW_DIR/open"
+check_windows "a last row without a newline counts" "$WINDOW_DIR/open"
+window_rows 1500 '\n' > "$WINDOW_DIR/large"
+check_windows "a history over 50 KB is read whole" "$WINDOW_DIR/large"
+printf '%s\n' "$FIVE" "-n $SEVEN" > "$WINDOW_DIR/nocomma"
+check_windows "rows without commas are returned whole" "$WINDOW_DIR/nocomma"
+
+# cut's field rules: a line with no delimiter is every field.
+for line in 'a,b,c,d' 'a,b' 'a,,c' 'plain' '' ',' $'1,2,3\r' '08,09,010'; do
+    for field in 1 2 3; do
+        _history_field_reply "$line" "$field"
+        assert_eq "field $field of [$line]" "$(echo "$line" | cut -d',' -f"$field")" "$REPLY"
+    done
+done
+rm -rf "$WINDOW_DIR"
+
 rm -f "$BACKOFF_FILE"
 rmdir "$CACHE_DIR" "$TEST_BASE" 2>/dev/null
 

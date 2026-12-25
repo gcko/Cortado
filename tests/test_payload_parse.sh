@@ -171,7 +171,8 @@ inspect_context() {
         CTX_COST_USD CTX_DURATION_MS CTX_TOTAL_IN CTX_TOTAL_OUT CTX_MODEL_NAME \
         CTX_OUTPUT_STYLE CTX_THINKING CTX_EFFORT CTX_SESSION_ID CTX_HAS_RATES \
         CTX_FIVE_HOUR CTX_SEVEN_DAY CTX_FIVE_RESET CTX_SEVEN_RESET \
-        CTX_SPEND_PERCENT CTX_SPEND_USED_USD CTX_SPEND_LIMIT_USD; do
+        CTX_SPEND_PERCENT CTX_SPEND_USED_USD CTX_SPEND_LIMIT_USD \
+        CTX_FIVE_RESET_EPOCH CTX_SEVEN_RESET_EPOCH; do
         declaration=$(declare -p "$variable") || continue
         flags=${declaration#declare -}
         case "${flags%% *}" in *r*) readonly_count=$((readonly_count + 1));; esac
@@ -187,11 +188,26 @@ inspect_payload() (
         with_payload_context inspect_context <<< "$1"
 )
 
-readonly_missing='21 readonly fields, context: -, cost: -, quotas: -/-'
+readonly_missing='23 readonly fields, context: -, cost: -, quotas: -/-'
 assert_eq "empty payload freezes the absence sentinels" "$readonly_missing" "$(inspect_payload '{}')"
 assert_eq "malformed payload freezes the absence sentinels" "$readonly_missing" "$(inspect_payload 'invalid JSON')"
-assert_eq "measured zero is a readonly reading" '21 readonly fields, context: 0, cost: 0, quotas: 0/-' \
+assert_eq "measured zero is a readonly reading" '23 readonly fields, context: 0, cost: 0, quotas: 0/-' \
     "$(inspect_payload '{"cost":{"total_cost_usd":0},"context_window":{"used_percentage":0},"rate_limits":{"five_hour":{"used_percentage":0},"seven_day":{}}}')"
+
+# A reset given as a number reaches the shell as that number, so it is not
+# converted to text and back (#121). Anything else is left for the shell.
+reset_epochs() {
+    printf '%s|%s\n' "$CTX_FIVE_RESET_EPOCH" "$CTX_SEVEN_RESET_EPOCH"
+}
+epochs() (
+    # shellcheck source=modules/utils.sh
+    . "$PROJECT_ROOT/modules/utils.sh"
+    with_payload_context reset_epochs <<< "{\"rate_limits\":{\"five_hour\":{\"resets_at\":$1},\"seven_day\":{\"resets_at\":$2}}}"
+)
+assert_eq 'numeric resets give their whole second' '1800000000|253402300799' \
+    "$(epochs 1800000000.9 253402300799)"
+assert_eq 'text resets are left for the shell' '|' "$(epochs '"2027-01-15T11:20:00Z"' '"1800000000"')"
+assert_eq 'resets outside the calendar are left for the shell' '|' "$(epochs 0.5 253402300800)"
 
 # The parser's pipe can fail to open for writing after it was made. On macOS,
 # Bash 3.2 does not restart that open when a child exits meanwhile (a jq that
