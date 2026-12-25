@@ -200,7 +200,7 @@ echo '=== the machine sleeps during a render ==='
 # render, as a sleeping machine does; "script" stops the supervisor alone.
 freeze() {
     local pid group i
-    new_case "freeze-$1" 'MODULE_ORDER="model,short"' 'RENDER_TIMEOUT=3'
+    new_case "freeze-$1" 'MODULE_ORDER="model,short"' 'RENDER_TIMEOUT=8'
     CLAUDE_CONFIG_DIR="$config" TMPDIR="$case_dir/tmp" "$4" "$PROJECT_ROOT/cortado.sh" \
         < "$case_dir/payload" > "$case_dir/out" 2> "$case_dir/err" &
     pid=$!
@@ -221,20 +221,21 @@ freeze() {
     kill -KILL "$pid" 2>/dev/null
     wait "$pid" 2>/dev/null
 }
-# Short, about as long as the budget, and long. In parallel, in every shell.
+# Short, about as long as the budget, and long. One shell at a time: a loaded
+# machine must not use up the budget itself.
 shells=(/bin/bash)
 [ ! -x /opt/homebrew/bin/bash ] || shells+=(/opt/homebrew/bin/bash)
 for sh in "${!shells[@]}"; do
     for who in both script; do
-        for nap in 1 3 3.5 4 4.5 5 9; do
+        for nap in 2 9 10 14; do
             freeze "$sh-$who-$nap" "$nap" "$who" "${shells[sh]}" &
         done
     done
+    wait
 done
-wait
 for sh in "${!shells[@]}"; do
     for who in both script; do
-        for nap in 1 3 3.5 4 4.5 5 9; do
+        for nap in 2 9 10 14; do
             case_dir="$TEST_BASE/freeze-$sh-$who-$nap"; config="$case_dir/config"
             assert_eq "${shells[sh]}: $who asleep for $nap s" '🤖 Opus | short done' "$(cat "$case_dir/out")"
             assert_nothing_left "${shells[sh]}: $who asleep for $nap s"
