@@ -585,6 +585,9 @@ if section_is reinstall; then
         assert_eq "$fault reinstall keeps only the published backup generation" 1 \
             "$(find "$config_dir/.cortado-backup" -type d -name 'snapshot.*' | wc -l | tr -d ' ')"
     done
+    # Uninstall restores only over Cortado's own line.
+    jq -n --arg path "$config_dir/cortado/cortado.sh" \
+        '{statusLine: {type: "command", command: ($path | @sh)}}' > "$settings" || exit 1
     printf '1\nn\n' | run_installer "$config_dir" --uninstall > "$TEST_BASE/uninstall.log" 2>&1
     assert_eq 'restore after failed reinstalls recovers the original command' original \
         "$(jq -r '.statusLine.command' "$settings")"

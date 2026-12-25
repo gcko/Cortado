@@ -149,12 +149,104 @@ statusline_settings_remove() {
 }
 
 # statusline_runs_cortado <settings_file>
-# True when the file's statusLine command runs a cortado.sh: Cortado's own
-# line, which is never the one to restore and the only one uninstall removes.
+# True when the file's statusLine command names a cortado.sh, which setup never
+# saves as the line to restore.
 statusline_runs_cortado() {
     local pattern="(^|[/'\"[:space:]])cortado[.]sh(['\"[:space:]]|\$)"
     # shellcheck disable=SC2016 # $pattern is a jq variable.
     jq -e --arg pattern "$pattern" '.statusLine.command | strings | test($pattern)' "$1" >/dev/null 2>&1
+}
+
+# statusline_kind <JSON file> [key]
+# Set REPLY to what the statusLine under <key> (default: statusLine) is:
+#   none        no file, or no statusLine in it
+#   cortado     Cortado and nothing else, so uninstall may replace or remove it
+#   mixed       calls Cortado among other things, or looks like it
+#   other       does not name Cortado
+#   unreadable  the file is not one readable JSON object
+# Cortado writes one word, the path of its cortado.sh, so cortado is that word
+# in any quoting, or the cortado command, with bash or sh before it at most.
+# Someone wrote anything longer, and uninstall keeps it. The command is only
+# read, never run. The cortado command is known by the link it is, so ask
+# before removing that link.
+statusline_kind() {
+    local kind
+    REPLY=none
+    [ -e "$1" ] || return 0
+    # A word has no $( ), ` `, #, or bare = (an assignment). \u0027 is a single quote.
+    # shellcheck disable=SC2016 # jq variables, and shell text to match.
+    kind=$(jq -rs --arg key "${2:-statusLine}" '
+        def word: "(?:\u0027[^\u0027]*\u0027|\"(?:\\\\.|[^\"\\\\`$]|[$](?![(]))*\"|\\\\.|[^\\s\u0027\"\\\\;&|()<>`#=$]|[$](?![(]))+";
+        def before: "(?:\\A|[\\s\u0027\"`;&|()<>=]|";
+        if length != 1 or (.[0] | type) != "object" then "unreadable"
+        elif .[0][$key] == null then "none"
+        else (.[0][$key] | if type == "object" then .command else null end) as $command
+            | if ($command | type) != "string" then "other"
+              else ([$command | capture("\\A\\s*(?:(?:/[a-z/]*/)?(?:bash|sh)[ \\t]+)?(?<word>" + word + ")\\s*\\z").word
+                        | gsub("[\u0027\"\\\\]"; "")] | first // "") as $only
+                | ($only | split("/") | last) as $name
+                | if $name == "cortado.sh" then "cortado"
+                  elif $name == "cortado" then "link:" + $only
+                  elif $command | test(before + "/)cortado[.]sh(?![\\w.-])|" + before + "bin/)cortado(?![\\w./-])") then "mixed"
+                  else "other" end
+              end
+        end
+    ' "$1" 2>/dev/null) || kind=unreadable
+    case "$kind" in
+        link:*) if _statusline_is_cortado_link "${kind#link:}"; then kind=cortado; else kind=other; fi ;;
+    esac
+    REPLY="${kind:-unreadable}"
+}
+
+# True when a command word names a link to a cortado.sh, as the installer and
+# Homebrew make for the cortado command, and not another program of that name.
+# A word this cannot follow is not one.
+_statusline_is_cortado_link() {
+    local word="$1" home="${HOME:-}"
+    # shellcheck disable=SC2016,SC2088 # Literal text to match.
+    case "$word" in
+        '~/'*) word="$home/${word#??}" ;;
+        '$HOME/'*) word="$home/${word#*/}" ;;
+        '${HOME}/'*) word="$home/${word#*/}" ;;
+        cortado)
+            # Claude Code's PATH may have the directory this one lacks.
+            word=$(command -v cortado 2>/dev/null) || word="$home/.local/bin/cortado"
+            ;;
+    esac
+    case "$word" in
+        /*) ;;
+        *) return 1 ;;
+    esac
+    [ -L "$word" ] || return 1
+    case "$(readlink "$word")" in
+        */cortado.sh) return 0 ;;
+    esac
+    return 1
+}
+
+# statusline_keep_reason <kind>: set REPLY to why uninstall leaves a statusLine.
+statusline_keep_reason() {
+    case "$1" in
+        mixed) REPLY="it mentions Cortado and may stop working without it" ;;
+        unreadable) REPLY="the file could not be read" ;;
+        *) REPLY="it does not run Cortado directly" ;;
+    esac
+}
+
+# statusline_saved_note <manifest> <settings_file>
+# Set REPLY to where the statusLine from before Cortado is kept, for a message
+# that says it was not put back. Fails when the backup holds none (a reinstall
+# saves Cortado's own line, which is not an earlier one), or when that line is
+# already the current one, as after an uninstall that restored it.
+statusline_saved_note() {
+    if jq -es '.[0].settings_statusline != null and .[0].settings_statusline == .[1].statusLine' \
+        "$1" "$2" >/dev/null 2>&1; then return 1; fi
+    statusline_kind "$1" settings_statusline
+    case "$REPLY" in
+        other|mixed) REPLY="Your earlier statusLine was not put back. It is saved as settings_statusline in $1" ;;
+        unreadable) REPLY="Could not read the backup in $1" ;;
+        *) return 1 ;;
+    esac
 }
 
 # statusline_backup_manifest <settings_file> <timestamp>
@@ -356,9 +448,9 @@ _cortado_env_config_dir() {
 
 # `cortado uninstall` from Homebrew: Homebrew owns the files, so delete none.
 # Put back the statusLine saved before Cortado, or remove Cortado's own, and
-# leave a statusLine that does not run Cortado as it is.
+# leave a statusLine that is anything more as it is.
 _cortado_homebrew_uninstall() {
-    local dir settings saved="null" message
+    local dir settings manifest kind saved="null" message
     if ! command -v jq >/dev/null 2>&1; then
         printf 'cortado uninstall: jq is required. Nothing was changed.\n' >&2
         return 1
@@ -366,13 +458,20 @@ _cortado_homebrew_uninstall() {
     _cortado_env_config_dir
     dir="$REPLY"
     settings="$dir/settings.json"
-    if ! jq -e 'has("statusLine")' "$settings" >/dev/null 2>&1; then
+    manifest="$dir/.cortado-backup/manifest.json"
+    statusline_kind "$settings"
+    kind="$REPLY"
+    if [ "$kind" = none ]; then
         printf 'Claude Code has no statusLine in %s. Nothing to restore.\n' "$settings"
-    elif ! statusline_runs_cortado "$settings"; then
-        printf 'Left statusLine in %s as it is: it does not run Cortado.\n' "$settings"
+    elif [ "$kind" != cortado ]; then
+        statusline_keep_reason "$kind"
+        printf 'Left statusLine in %s as it is: %s.\n' "$settings" "$REPLY"
+        if statusline_saved_note "$manifest" "$settings"; then
+            printf '%s\n' "$REPLY"
+        fi
     else
-        if [ -f "$dir/.cortado-backup/manifest.json" ]; then
-            saved=$(jq -c '.settings_statusline | objects' "$dir/.cortado-backup/manifest.json" 2>/dev/null)
+        if [ -f "$manifest" ]; then
+            saved=$(jq -c '.settings_statusline | objects' "$manifest" 2>/dev/null)
             [ -n "$saved" ] || saved="null"
         fi
         if [ "$saved" != null ]; then

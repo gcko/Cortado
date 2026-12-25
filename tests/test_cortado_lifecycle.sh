@@ -696,6 +696,404 @@ run "$root/opt/cortado/cortado.sh" update
 assert_not_contains 'a manual opt/cortado copy is not called Homebrew' 'brew upgrade' "$out"
 assert_contains 'a manual opt/cortado copy gets the ordinary explanation' 'has no install.sh' "$out"
 
+echo "=== uninstall keeps a statusLine that is not Cortado's ==="
+# kind_of <command>: how the restore step reads a statusLine with this command.
+kind_of() {
+    jq -n --arg c "$1" '{statusLine:{type:"command",command:$c}}' > "$root/kind.json"
+    kind_of_file "$root/kind.json"
+}
+kind_of_file() {
+    # shellcheck source=lib/statusline-settings.sh disable=SC2016
+    HOME="$home" PATH="${KIND_PATH:-$BASE_PATH}" /bin/bash -c \
+        '. "$1"; statusline_kind "$2"; printf "%s" "$REPLY"' _ \
+        "$REPO_ROOT/lib/statusline-settings.sh" "$1" 2>&1
+}
+new_case
+mkdir -p "$home/.local/bin" "$root/other bin" "$root/brew/bin" || exit 1
+ln -s "$cfg/cortado/cortado.sh" "$cmd"
+ln -s ../Cellar/cortado/9.9.9/libexec/cortado.sh "$root/brew/bin/cortado"
+printf '#!/bin/sh\necho theirs\n' > "$root/other bin/cortado" && chmod +x "$root/other bin/cortado" || exit 1
+mkdir "$root/linked bin" && ln -s "$root/other bin/cortado" "$root/linked bin/cortado" || exit 1
+
+# The command text is data: nothing in it may run.
+canary="$root/canary"
+# expect_kinds <kind>: every command on stdin is read as that kind.
+expect_kinds() {
+    local line
+    while IFS= read -r line; do
+        [ -z "$line" ] || assert_eq "read as $1: $line" "$1" "$(kind_of "$line")"
+    done
+}
+# Cortado is all it runs: what the installer, setup and the docs write, in any quoting.
+expect_kinds cortado <<LINES
+$(quoted "$runtime/cortado.sh")
+$(quoted "$root/it's here/cortado/cortado.sh")
+/Users/me/.claude/cortado/cortado.sh
+~/.claude/cortado/cortado.sh
+\$HOME/.claude/cortado/cortado.sh
+"\$HOME/.claude/cortado/cortado.sh"
+"\$HOME"/.claude/cortado/cortado.sh
+\${CLAUDE_CONFIG_DIR}/cortado/cortado.sh
+/Users/me/my\\ config/cortado/cortado.sh
+/old/place/.claude/cortado.sh
+/opt/homebrew/opt/cortado/libexec/cortado.sh
+/usr/local/Cellar/cortado/2.2.0/libexec/cortado.sh
+bash ~/.claude/cortado/cortado.sh
+/bin/sh '/a b/cortado.sh'
+~/.local/bin/cortado
+"\$HOME/.local/bin/cortado"
+$(quoted "$cmd")
+$root/brew/bin/cortado
+cortado
+LINES
+# Anything more is someone's own work, whatever it does with Cortado.
+expect_kinds mixed <<LINES
+timeout 5 ~/.claude/cortado/cortado.sh
+nice /x/cortado.sh
+nice -n 10 '/a b/cortado.sh'
+source /x/cortado.sh
+. /x/cortado.sh
+env -u FOO /x/cortado.sh
+bash -o pipefail /x/cortado.sh
+COLUMNS=120 /x/cortado.sh
+/x/cortado.sh 2>/dev/null
+/x/cortado.sh --flag
+/x/cortado.sh | tr a b
+~/bin/mine || /x/cortado.sh
+/x/cortado.sh; ~/bin/mine
+i=\$(cat); a=\$(echo "\$i" | npx ccusage statusline); b=\$(echo "\$i" | /x/cortado.sh); echo "\$a | \$b"
+printf '%s' "\$(/x/cortado.sh)"
+bash -c '/x/cortado.sh; ~/bin/mine'
+npx ccusage statusline # was | ~/.claude/cortado/cortado.sh
+~/bin/mine --base /x/cortado.sh
+A=/x/cortado.sh
+"\$(touch $canary)/cortado.sh"
+timeout 5 cortado
+cortado | tr a b
+~/.local/bin/cortado 2>/dev/null
+echo "\$(cortado)"
+LINES
+expect_kinds other <<LINES
+echo mine
+~/.claude/statusline.sh
+~/bin/with-cortado.sh
+~/bin/cortado.sh.bak
+~/cortado/statusline.sh
+~/bin/mine --dir ~/cortado
+~/.claude/barista/barista.sh
+/opt/homebrew/opt/barista/libexec/barista.sh
+$(quoted "$root/other bin/cortado")
+$(quoted "$root/linked bin/cortado")
+$root/missing/cortado
+touch $canary
+LINES
+assert_eq 'two lines are two commands' mixed "$(kind_of $'bash\n/x/cortado.sh')"
+assert_rc 'reading a command never runs it' 1 test -e "$canary"
+assert_eq 'a cortado found on PATH that is another program is not Cortado' other \
+    "$(KIND_PATH="$root/other bin:$BASE_PATH" kind_of cortado)"
+# A pathological command ends in an answer, not in a hang.
+assert_eq 'a very long command is read' other "$(kind_of "$(printf 'a=1 %.0s' $(seq 1 4000))mine")"
+
+while IFS='|' read -r want body; do
+    printf '%s\n' "$body" > "$root/kind.json"
+    assert_eq "a settings.json of ${body:-nothing} is read as $want" "$want" "$(kind_of_file "$root/kind.json")"
+done <<'LINES'
+none|{}
+none|{"statusLine":null}
+other|{"statusLine":"/x/cortado.sh"}
+other|{"statusLine":false}
+other|{"statusLine":["/x/cortado.sh"]}
+other|{"statusLine":{}}
+other|{"statusLine":{"type":"command","command":7}}
+other|{"statusLine":{"type":"text","text":"hi"}}
+unreadable|
+unreadable|{"statusLine":
+unreadable|["x"]
+unreadable|{} {}
+LINES
+assert_eq 'no settings.json is read as none' none "$(kind_of_file "$root/absent.json")"
+
+# backed_up_case <current settings.json text>: an install to uninstall, with
+# "echo first" saved from before Cortado.
+first='{"command":"echo first","padding":1,"type":"command"}'
+backed_up_case() {
+    new_case
+    mkdir -p "$runtime" "$cfg/.cortado-backup" "${cmd%/*}" || exit 1
+    printf '#!/bin/sh\n' > "$runtime/cortado.sh"
+    ln -s "$runtime/cortado.sh" "$cmd"
+    printf '{"timestamp":"t","files":[],"settings_statusline":%s}\n' "${SAVED:-$first}" > "$manifest"
+    printf '%s\n' "$1" > "$settings"
+    cp "$manifest" "$root/manifest.before"
+}
+restore() { STDIN_TEXT="${1-1\\ny\\n}" run "$REPO_ROOT/install.sh" --uninstall --no-color --no-emoji; }
+CALLS='it mentions Cortado and may stop working without it'
+NOT_DIRECTLY='it does not run Cortado directly'
+RESTORES='1) Restore previous statusline from backup'
+KEEPS='1) Remove Cortado and keep your current statusline (nothing is restored over it)'
+
+# A line set since Cortado was installed is kept, whole, and the earlier one is
+# still where the message says, even when the answers would delete the backup.
+for current in '{"type":"command","command":"echo mine","padding":3}' \
+    '{"type":"command","command":"~/bin/wrapper.sh"}' '{"type":"command","command":"~/bin/mine --base /x/cortado.sh"}' \
+    '{"type":"command","command":"timeout 5 ~/.claude/cortado/cortado.sh"}' \
+    '"/x/cortado.sh"' '{"type":"command","command":"~/.claude/barista/barista.sh"}'; do
+    backed_up_case "{\"model\":\"x\",\"statusLine\":$current}"
+    cp "$settings" "$root/settings.before"
+    restore
+    assert_eq "restore over $current exits 0" 0 "$status"
+    assert_rc "restore leaves settings.json with $current byte for byte" 0 cmp -s "$root/settings.before" "$settings"
+    case "$current" in *' '*cortado.sh*) why="$CALLS" ;; *) why="$NOT_DIRECTLY" ;; esac
+    assert_contains "restore over $current says why" "Left statusLine in settings.json as it is: $why" "$out"
+    assert_contains "restore over $current names the backup" "$manifest" "$out"
+    assert_rc "the backup named for $current is still there and readable" 0 cmp -s "$root/manifest.before" "$manifest"
+    assert_not_contains "restore over $current does not offer to delete the backup" 'Remove backup files' "$out"
+    assert_not_contains "restore over $current does not claim a restore" 'Restored statusLine' "$out"
+    assert_contains "the menu says $current is kept" "$KEEPS" "$out"
+    assert_not_contains "the menu does not promise a restore over $current" "$RESTORES" "$out"
+    assert_rc "restore over $current still removes the installed copy" 1 test -e "$runtime"
+    assert_rc "restore over $current still removes the command" 1 test -L "$cmd"
+done
+
+# The second option's text matches what it does to the current line.
+backed_up_case '{"statusLine":{"type":"command","command":"echo mine"}}'
+restore '2\n'
+assert_contains 'the menu says option 2 keeps a line that is not Cortado' \
+    '2) Just remove Cortado and keep your current statusline (no restore)' "$out"
+assert_eq 'option 2 keeps that line' '{"command":"echo mine","type":"command"}' "$(statusline "$settings")"
+# A line that calls Cortado among other things is never removed either.
+calls='{"command":"~/bin/mine --base /x/cortado.sh","type":"command"}'
+backed_up_case "{\"statusLine\":$calls}"
+restore '2\n'
+assert_eq 'option 2 keeps a line that also calls Cortado' "$calls" "$(statusline "$settings")"
+assert_contains 'option 2 says that line may stop working' "$CALLS" "$out"
+assert_contains 'option 2 names the backup' "$manifest" "$out"
+backed_up_case "{\"statusLine\":$calls}"
+mv "$manifest" "$root/moved.json"
+restore ''
+assert_eq 'uninstall with no backup keeps a line that also calls Cortado' "$calls" "$(statusline "$settings")"
+assert_contains 'uninstall with no backup says that line may stop working' "$CALLS" "$out"
+backed_up_case '{"statusLine":{"type":"command","command":"~/.local/bin/cortado"}}'
+restore '2\n'
+assert_eq 'option 2 removes the cortado command line' '{}' "$(jq -c . "$settings")"
+backed_up_case "$(jq -n --arg c "$(quoted "$runtime/cortado.sh")" '{statusLine:{type:"command",command:$c}}')"
+restore '3\n'
+assert_contains 'the menu says option 2 removes the line that is Cortado' \
+    '2) Just remove current statusline (no restore)' "$out"
+cp "$settings" "$root/settings.before"
+for answers in '3\n' ''; do
+    restore "$answers"
+    assert_eq "answering '$answers' exits 0" 0 "$status"
+    assert_rc "answering '$answers' changes no settings" 0 cmp -s "$root/settings.before" "$settings"
+    assert_rc "answering '$answers' keeps the installed copy" 0 test -f "$runtime/cortado.sh"
+done
+
+# Cortado's own line, and no line at all, are still replaced by the saved one.
+new_case
+for current in own '"~/.local/bin/cortado"' '"cortado"' null absent; do
+    backed_up_case '{"model":"x"}'
+    case "$current" in
+        own) current=$(jq -n --arg c "$(quoted "$runtime/cortado.sh")" '$c') ;;
+    esac
+    case "$current" in
+        null) printf '{"model":"x","statusLine":null}\n' > "$settings" ;;
+        absent) ;;
+        *) printf '{"model":"x","statusLine":{"type":"command","command":%s}}\n' "$current" > "$settings" ;;
+    esac
+    RUN_PATH="$home/.local/bin:$BASE_PATH" restore '1\nn\n'
+    assert_eq "restore over ${current##*/} puts the saved line back" "$first" "$(statusline "$settings")"
+    assert_eq "restore over ${current##*/} keeps other settings" '{"model":"x"}' "$(others "$settings")"
+    assert_contains "the menu offers the restore over ${current##*/}" "$RESTORES" "$out"
+    assert_contains "restore over ${current##*/} still asks about the backup" 'Restore complete!' "$out"
+    assert_rc "restore over ${current##*/} keeps the backup when told to" 0 cmp -s "$root/manifest.before" "$manifest"
+done
+backed_up_case "$(jq -n --arg c "$(quoted "$runtime/cortado.sh")" '{statusLine:{type:"command",command:$c}}')"
+restore
+assert_eq 'a finished restore puts the line back' "$first" "$(statusline "$settings")"
+assert_rc 'a finished restore still deletes the backup when told to' 1 test -e "$cfg/.cortado-backup"
+
+# With no earlier line in the backup there is none to name, and the line the
+# menu said it would keep is kept.
+for current in '{"command":"echo mine","type":"command"}' "$calls"; do
+    SAVED=null backed_up_case "{\"statusLine\":$current}"
+    restore '1\nn\n'
+    assert_contains "no saved line: the menu says $current is kept" "$KEEPS" "$out"
+    assert_eq "no saved line: $current is kept" "$current" "$(statusline "$settings")"
+    assert_contains "no saved line: uninstall says it kept $current" 'Left statusLine' "$out"
+    assert_not_contains "no saved line: none is named for $current" 'Your earlier statusLine' "$out"
+done
+
+# answer_after_menu <settings.json text> <answers>: change the line once the menu
+# is up, then answer it.
+# shellcheck disable=SC2094 # Polling the menu file as it is written is the point.
+answer_after_menu() {
+    : > "$root/menu"
+    {
+        n=0
+        until grep -q '3) Cancel' "$root/menu" || [ "$n" -ge 200 ]; do sleep 0.1; n=$((n + 1)); done
+        printf '%s\n' "$1" > "$settings"
+        printf '%b' "$2"
+    } | HOME="$home" CLAUDE_CONFIG_DIR="$cfg" PATH="$BASE_PATH" \
+        /bin/bash "$REPO_ROOT/install.sh" --uninstall --no-color --no-emoji > "$root/menu" 2>&1
+    out=$(cat "$root/menu")
+}
+for option in 1 2; do
+    # shellcheck disable=SC2088 # The tilde is part of the command text.
+    own=$(jq -nc --arg c '~/.claude/cortado/cortado.sh' '{statusLine:{type:"command",command:$c}}')
+    mine='{"statusLine":{"type":"command","command":"echo mine"}}'
+    backed_up_case "$own"
+    answer_after_menu "$mine" "$option\ny\n"
+    assert_contains "option $option: the menu was drawn for Cortado's line" "$RESTORES" "$out"
+    assert_eq "option $option keeps a line set while the menu waited" "$mine" "$(jq -c . "$settings")"
+    backed_up_case "$mine"
+    answer_after_menu "$own" "$option\ny\n"
+    assert_contains "option $option: the menu promised to keep the line" "$KEEPS" "$out"
+    assert_eq "option $option keeps that promise when the line changes" "$own" "$(jq -c . "$settings")"
+done
+
+# A settings.json that cannot be written keeps its bytes and the backup.
+for shape in malformed two-docs missing dangling read-only; do
+    backed_up_case "$(jq -n --arg c "$(quoted "$runtime/cortado.sh")" '{statusLine:{type:"command",command:$c}}')"
+    case "$shape" in
+        malformed) printf '{"statusLine":\n' > "$settings" ;;
+        two-docs) printf '{} {}\n' > "$settings" ;;
+        missing) mv "$settings" "$root/moved.json" ;;
+        dangling) mv "$settings" "$root/moved.json"; ln -s "$root/gone.json" "$settings" ;;
+        read-only)
+            # The directory a linked settings.json leads to is read-only.
+            mkdir "$root/dotfiles" && mv "$settings" "$root/dotfiles/s.json" && ln -s "$root/dotfiles/s.json" "$settings" || exit 1
+            chmod 500 "$root/dotfiles"
+            if [ -w "$root/dotfiles" ]; then echo '  SKIP: this user can write a chmod 500 directory'; continue; fi
+            ;;
+    esac
+    before="$(cat "$settings" 2>/dev/null) $(link_text "$settings")"
+    restore
+    [ "$shape" != read-only ] || chmod 700 "$root/dotfiles"
+    assert_eq "a $shape settings.json is left as it is" "$before" "$(cat "$settings" 2>/dev/null) $(link_text "$settings")"
+    assert_contains "a $shape settings.json: the saved line is named" "$manifest" "$out"
+    assert_rc "a $shape settings.json: the backup is kept" 0 cmp -s "$root/manifest.before" "$manifest"
+    assert_not_contains "a $shape settings.json: no claim of a restore" 'Restore complete!' "$out"
+done
+
+# A backup that cannot be read is not deleted, and holds no line to point at.
+own=$(jq -nc --arg c "$(quoted "$runtime/cortado.sh")" '{statusLine:{type:"command",command:$c}}')
+backed_up_case "$own"
+printf 'garbage\n' > "$manifest"
+restore
+assert_eq 'an unreadable backup leaves settings.json as it is' "$own" "$(jq -c . "$settings")"
+assert_contains 'an unreadable backup is named' "could not read the backup in $manifest" "$out"
+assert_not_contains 'an unreadable backup is not said to hold a line' 'Your earlier statusLine' "$out"
+assert_eq 'an unreadable backup is kept' garbage "$(cat "$manifest" 2>/dev/null)"
+
+# When the line could not be classified, it is kept too: a jq that fails on that
+# one question stands in for a command jq gives up on.
+mkdir "$TEST_BASE/jq-bin" || exit 1
+cat > "$TEST_BASE/jq-bin/jq" <<STUB
+#!/bin/bash
+case "\$*" in *'--arg key statusLine'*) exit 5 ;; esac
+exec "$(command -v jq)" "\$@"
+STUB
+chmod +x "$TEST_BASE/jq-bin/jq"
+mine='{"command":"echo mine","type":"command"}'
+for answers in '1\ny\n' '2\n'; do
+    backed_up_case "{\"statusLine\":$mine}"
+    RUN_PATH="$TEST_BASE/jq-bin:$BASE_PATH" restore "$answers"
+    assert_eq "a line that could not be classified is kept (${answers%%\\*})" "$mine" "$(statusline "$settings")"
+    assert_contains "and the backup is named (${answers%%\\*})" "$manifest" "$out"
+done
+SAVED=null backed_up_case "{\"statusLine\":$mine}"
+RUN_PATH="$TEST_BASE/jq-bin:$BASE_PATH" restore
+assert_eq 'a line that could not be classified is kept with no saved line' "$mine" "$(statusline "$settings")"
+
+# A linked settings.json: the line in the file it leads to decides.
+backed_up_case '{}'
+mkdir "$root/dotfiles" && printf '%s\n' '{"statusLine":{"type":"command","command":"echo mine"}}' > "$root/dotfiles/s.json"
+ln -sf "$root/dotfiles/s.json" "$settings"
+restore
+assert_eq 'restore through a link keeps a line that is not Cortado' '{"command":"echo mine","type":"command"}' \
+    "$(statusline "$root/dotfiles/s.json")"
+assert_eq 'restore through a link keeps the link' "$root/dotfiles/s.json" "$(readlink "$settings")"
+
+# Backed-up Cortado files are not put back beside a kept line: nothing would
+# run them. They stay in the backup.
+backed_up_case '{"statusLine":{"type":"command","command":"echo mine"}}'
+mkdir "$cfg/.cortado-backup/snapshot.x" && printf 'old file\n' > "$cfg/.cortado-backup/snapshot.x/cortado.sh" || exit 1
+jq --arg b "$cfg/.cortado-backup/snapshot.x/cortado.sh" --arg o "$cfg/cortado.sh" \
+    '.files = [{original:$o,backup:$b,type:"file"}]' "$root/manifest.before" > "$manifest"
+restore
+assert_rc 'a kept line brings no old Cortado file back' 1 test -e "$cfg/cortado.sh"
+assert_eq 'the old file is still in the backup' 'old file' "$(cat "$cfg/.cortado-backup/snapshot.x/cortado.sh" 2>/dev/null)"
+assert_contains 'uninstall says the old files stay in the backup' "The backed-up Cortado files were not put back. They are in $cfg/.cortado-backup" "$out"
+
+# After a reinstall the backup holds Cortado itself. With another line set
+# since, one uninstall removes Cortado and does not call that an earlier line.
+new_case
+install_sandbox
+install_sandbox
+printf '%s\n' '{"statusLine":{"type":"command","command":"echo mine"}}' > "$settings"
+restore '1\nn\n'
+assert_eq 'uninstall after a reinstall exits 0' 0 "$status"
+assert_rc 'uninstall after a reinstall removes the installed copy' 1 test -e "$runtime"
+assert_eq 'uninstall after a reinstall keeps the line' '{"command":"echo mine","type":"command"}' "$(statusline "$settings")"
+assert_not_contains "Cortado's own line is not called an earlier one" 'Your earlier statusLine' "$out"
+assert_rc 'the backup is kept when told to' 0 test -f "$manifest"
+restore
+assert_rc 'the backup is deleted when told to' 1 test -e "$cfg/.cortado-backup"
+assert_rc 'a second uninstall brings nothing back' 1 test -e "$runtime"
+
+# The installed copy's own cortado uninstall follows the same rule.
+new_case
+mkdir -p "$cfg" && printf '{"statusLine":%s}\n' "$first" > "$settings"
+install_sandbox
+printf '%s\n' '{"statusLine":{"type":"command","command":"echo mine"}}' > "$settings"
+STDIN_TEXT='1\ny\n' run "$cmd" uninstall --no-color --no-emoji
+assert_eq 'cortado uninstall keeps a line set since installing' '{"command":"echo mine","type":"command"}' "$(statusline "$settings")"
+assert_contains 'cortado uninstall names the backup' "$manifest" "$out"
+assert_eq 'the backup cortado uninstall names holds the earlier line' "$first" \
+    "$(jq -cS .settings_statusline "$manifest" 2>/dev/null)"
+
+# Once the earlier line is back, a second uninstall must not say it is not.
+backed_up_case "{\"statusLine\":$first}"
+restore
+assert_eq 'uninstall with the earlier line already back leaves it' "$first" "$(statusline "$settings")"
+assert_not_contains 'uninstall does not say a line that is already back was not put back' 'was not put back' "$out"
+
+# Homebrew: the same rule, and the same pointer to the backup.
+brew_case() {
+    new_case
+    brew_layout 9.9.9
+    mkdir -p "$cfg/.cortado-backup" || exit 1
+    printf '{"timestamp":"t","files":[],"settings_statusline":%s}\n' "$1" > "$manifest"
+    jq -n --arg c "${2:-$brew/bin/cortado}" '{statusLine:{type:"command",command:$c}}' > "$settings"
+    run "$brew/bin/cortado" uninstall
+}
+# shellcheck disable=SC2016,SC2088 # Command text, not to be expanded here.
+for current in 'echo mine' '~/bin/mine --base /x/cortado.sh' 'timeout 5 /x/cortado.sh' \
+    'i=$(cat); a=$(echo "$i" | /x/cortado.sh); echo "$a | mine"'; do
+    brew_case "$first" "$current"
+    assert_eq "Homebrew uninstall keeps $current" "$current" "$(jq -r .statusLine.command "$settings")"
+    assert_contains "Homebrew uninstall over $current names the backup" "$manifest" "$out"
+    assert_rc "Homebrew uninstall over $current keeps the backup" 0 test -r "$manifest"
+    case "$current" in *cortado.sh*) why="$CALLS" ;; *) why="$NOT_DIRECTLY" ;; esac
+    assert_contains "Homebrew uninstall over $current says why" "$why" "$out"
+    brew_case null "$current"
+    assert_eq "Homebrew uninstall with no saved line keeps $current" "$current" "$(jq -r .statusLine.command "$settings")"
+    assert_contains "Homebrew uninstall with no saved line says why it kept $current" "$why" "$out"
+done
+for body in '{"statusLine":' '{"statusLine":null}' '{"statusLine":"/x/cortado.sh"}'; do
+    brew_case "$first"
+    printf '%s\n' "$body" > "$settings"
+    run "$brew/bin/cortado" uninstall
+    assert_eq "Homebrew uninstall leaves a settings.json of $body" "$body" "$(cat "$settings")"
+    assert_eq "Homebrew uninstall over $body exits 0" 0 "$status"
+done
+brew_case "$first"
+assert_eq 'Homebrew uninstall restores over its own cortado command' "$first" "$(statusline "$settings")"
+run "$brew/bin/cortado" uninstall
+assert_eq 'a second Homebrew uninstall leaves the restored line' "$first" "$(statusline "$settings")"
+assert_not_contains 'a second Homebrew uninstall does not say it was not put back' 'was not put back' "$out"
+brew_case null 'echo mine'
+assert_not_contains 'Homebrew uninstall with no saved line names none' 'Your earlier statusLine' "$out"
+
 echo "=== cortado help ==="
 new_case
 run "$REPO_ROOT/cortado.sh" help

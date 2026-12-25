@@ -202,6 +202,10 @@ cortado uninstall            # from any terminal
 ./install.sh --uninstall     # from the clone
 ```
 
-`cortado uninstall` runs the installed copy's `install.sh --uninstall`. On a Homebrew install it deletes no files: it puts back the saved `statusLine` (or removes Cortado's) and says to run `brew uninstall cortado`.
+`cortado uninstall` runs the installed copy's `install.sh --uninstall`. On a Homebrew install it deletes no files: it puts back the saved `statusLine` (or removes Cortado's), under the rule below, and says to run `brew uninstall cortado`.
 
-Uninstalling removes `statusLine` only when it runs a `cortado.sh`. A statusline you set since installing Cortado is left as it is, and the uninstaller says so. The installer offers to restore the statusline you had before, if it backed one up. It removes `~/.local/bin/cortado` only when it is a link to this install's `cortado.sh`, and leaves `~/.local/bin` and everything else in it.
+Uninstalling replaces or removes `statusLine` only when Cortado is all it runs: the path of a `cortado.sh`, or the `cortado` command, with `bash` or `sh` before it at most. If the installer backed up the statusline you had before, the uninstaller offers to restore it.
+
+Any other `statusLine` is left as it is. If yours also mentions Cortado (`timeout 5 .../cortado.sh`, or a pipeline, say), the uninstaller tells you that it may stop working; edit it in `settings.json`. A script of yours that calls Cortado is kept too, but the uninstaller can't see inside it. If an earlier statusline was backed up, the uninstaller prints the path of the file that holds it (`.cortado-backup/manifest.json` in your Claude config directory, under `settings_statusline`) and keeps that backup.
+
+The uninstaller removes `~/.local/bin/cortado` only when it is a link to this install's `cortado.sh`, and leaves `~/.local/bin` and everything else in it.
