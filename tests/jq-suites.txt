@@ -50,6 +50,7 @@ test_install_update.sh
 test_update.sh
 test_update_homebrew.sh
 test_get_cortado.sh
+test_install_e2e.sh
 
 !test_burndown_load.sh  its JSON is a faked machine reading for a Python script; jq never runs
 !test_cpu.sh            only the default {"cwd":"/nonexistent"} payload; the cpu module never reads it
