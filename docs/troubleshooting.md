@@ -45,7 +45,7 @@ The sections below cover the same problems in more detail.
 - Check that the module is turned on (`MODULE_NAME="true"`) and listed in `MODULE_ORDER`. `cortado config --show` prints both.
 - Check that `cortado.sh` is executable: `chmod +x cortado.sh`.
 - Check that the module file exists in `modules/`. For your own modules, see [Writing a custom module](custom-modules.md#permissions).
-- Turn on debug mode with `DEBUG_MODE="true"`. Module errors, such as a missing tool or a bad setting, never print into the statusline. In debug mode they go to `cortado.log` in your Claude config directory, prefixed with the module name. The log rotates at 1 MiB and keeps one previous file, `cortado.log.1`.
+- Turn on debug mode with `DEBUG_MODE="true"`. Module errors, such as a missing tool or a bad setting, never print into the statusline. In debug mode they go to `cortado.log` in your Claude config directory, prefixed with the module name. The log rotates at 1 MiB and keeps one previous file, `cortado.log.1`. The log needs `perl`, and holds what a module wrote before it returned: output from a process the module left running is dropped.
 - If the statusline reads `cortado: jq missing`, install `jq`. Cortado needs it to read the data Claude Code sends.
 
 ## `Config refused` or `Config partly read`

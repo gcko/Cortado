@@ -124,10 +124,12 @@ if section_is guards; then
     # statusline path still works with empty-ish JSON (no args)
     json='{"cwd":"/tmp","model":{"display_name":"Test"},"context_window":{"used_percentage":10}}'
     # Must not treat missing args as config
-    out=$(echo "$json" | "$CORTADO" 2>/dev/null | head -c 200)
+    bounded_prefix
+    out=$(echo "$json" | "${BOUNDED[@]}" "$CORTADO" 2>/dev/null | head -c 200)
     # Just ensure it produced some output or empty without error
     rc=0
-    echo "$json" | "$CORTADO" >/dev/null 2>&1 || rc=$?
+    bounded_prefix
+    echo "$json" | "${BOUNDED[@]}" "$CORTADO" >/dev/null 2>&1 || rc=$?
     assert_eq "statusline main still exits 0" "0" "$rc"
 
     # unknown module
@@ -288,7 +290,7 @@ if section_is save; then
         assert_file_contains "$save_case global save writes the requested setting" 'MODULE_MODEL="false"' \
             "$save_root/cortado.conf"
         save_render=$(printf '%s' "$save_payload" | CLAUDE_CONFIG_DIR="$save_root" CACHE_DIR="$save_root/cache" \
-            /bin/bash "$CORTADO" 2>/dev/null)
+            bounded_bash "$CORTADO" 2>/dev/null)
         if [ "$save_case" = shared ]; then
             assert_contains 'A save in a shared directory explains the setting cannot apply' \
                 'Saved settings are inactive' "$save_out"
@@ -328,7 +330,8 @@ if section_is migration; then
     printf '%s\n' 'MODULE_ORDER="directory,model"' \
         'SEPARATOR="@@"' 'RATE_SHOW_PROGRESS_BAR="true"' > "$PROJ_MIG/.barista.conf"
     mig_json='{"workspace":{"current_dir":"'"$PROJ_MIG"'"},"model":{"display_name":"Test"}}'
-    mig_out=$(echo "$mig_json" | "$CORTADO" 2>/dev/null)
+    bounded_prefix
+    mig_out=$(echo "$mig_json" | "${BOUNDED[@]}" "$CORTADO" 2>/dev/null)
     assert_contains "statusline reads project .barista.conf" "@@" "$mig_out"
 
     proj_show=$(cd "$PROJ_MIG" && "$CORTADO" config --project --show 2>&1)

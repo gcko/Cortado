@@ -6,6 +6,10 @@
 # or, where another command has to come first,
 #   bounded_prefix; env X=1 "${BOUNDED[@]}" /bin/bash "$tree/cortado.sh"
 # RENDER_LIMIT sets the limit in whole seconds.
+#
+# The limit covers the render process. A process it leaves behind that still
+# holds its stdout or stderr is neither seen nor stopped, so a $( ) or a pipe
+# around the render keeps waiting for it, up to the suite's own timeout.
 
 BOUNDED_PL="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/bounded.pl"
 BOUNDED_STALLS="${TMPDIR:-/tmp}/cortado-stalls.$$.$RANDOM"

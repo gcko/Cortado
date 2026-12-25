@@ -284,7 +284,9 @@ cat > "$scratch/early-exit.sh" <<'SCRIPT'
 top=$$
 end_the_reader() {
     local shell
-    case "$1" in exec\ *) ;; *) return 0 ;; esac
+    # The reader's first command only: the top shell runs an exec of its own at
+    # the same time, and both would write the file below.
+    case "$1" in 'exec 0<&5'* | 'exec 8>&-') ;; *) return 0 ;; esac
     # Not from $( ), which would report that subshell.
     /bin/sh -c 'echo "$PPID"' > "$CLAUDE_CONFIG_DIR/shell"
     read -r shell < "$CLAUDE_CONFIG_DIR/shell"

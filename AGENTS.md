@@ -238,6 +238,7 @@ Enable debug mode:
 DEBUG_MODE="true"  # In config
 # Logs to $CLAUDE_CONFIG_DIR/cortado.log: each module's stderr, prefixed with its name
 # (otherwise discarded, never printed into the line); rotates at 1 MiB to cortado.log.1
+# Needs perl. Output written after a module returns (a background child) is dropped.
 ```
 
 ## Pre-PR Checks
@@ -344,7 +345,7 @@ Development skills live in `.claude/skills/` (canonical). Each `.agents/skills/<
 
 ## Dependencies
 
-- **Required**: `jq` (JSON processor; without it the line reads `cortado: jq missing`). `bc` is used by the opt-in temperature module. Perl runs the detached probes and handles Git and session cache metadata.
+- **Required**: `jq` (JSON processor; without it the line reads `cortado: jq missing`). `bc` is used by the opt-in temperature module. Perl runs the detached probes, handles Git and session cache metadata, and reads module stderr in debug mode (without it the debug log gets no module output).
 - **Optional**: Various CLI tools for specific modules (docker, node, etc.)
 
 ## Custom Config Directory
