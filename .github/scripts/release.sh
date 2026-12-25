@@ -51,6 +51,8 @@ SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # shellcheck source=lib/semver.sh
 . "$SCRIPT_DIR/../../lib/semver.sh"
 
+# Many `|| die` after git, jq, sort or mkdir only name the problem: set -e or the
+# next check would stop the run too.
 say() { printf 'release: %s\n' "$*"; }
 die() { printf 'release: %s\n' "$*" >&2; exit 1; }
 usage() { die "Usage: release.sh build COMMIT PREFIX DIR | notes VERSION [COMMIT] | verify DIR | ci-build DIR | draft DIR | publish | discard-dry-run"; }
@@ -406,7 +408,7 @@ cmd_ci_build() {
     check_literals "$GITHUB_SHA"
     cmd_notes "$VERSION" "$GITHUB_SHA" > "$WORK/notes.md"
     cmd_build "$GITHUB_SHA" "$prefix" "$dir"
-    sums=$(file_digest "$dir/$LIST") || die "Could not read $LIST."
+    sums=$(file_digest "$dir/$LIST") || sums=""
     [[ "$sums" =~ $DIGEST_RE ]] || die "Could not read $LIST."
     # Only a checked version, a checked run id and a hex digest reach this file.
     printf 'tag=%s\nsums=%s\n' "$EXPECTED_TAG" "$sums" >> "$GITHUB_OUTPUT" ||
@@ -455,7 +457,6 @@ cmd_draft() {
         sleep 5
     done
     [ "$COUNT" -eq 1 ] || die "Found $COUNT releases for $TAG. Look at them on GitHub before going on."
-    reload_release
     require_our_draft
     download_release "$WORK/drafted"
     cmd_verify "$WORK/drafted"
@@ -477,6 +478,7 @@ cmd_publish() {
         say "$TAG is already published with these files. Nothing to do."
         return 0
     fi
+    # Checked again after the wait. Here it saves waiting for a draft that cannot pass.
     require_our_draft
     wait_for_tag
 
