@@ -14,7 +14,8 @@
 #   In the workflow only:
 #   ci-build DIR              Check that this commit may be released, then build.
 #   draft DIR                 Create or refresh the draft release, then verify it.
-#   publish                   Wait for the owner's tag, verify again, publish.
+#   publish                   Wait for the owner's tag, verify again, publish, and
+#                             check what was published.
 #   discard-dry-run           Delete the draft that a dry run made.
 #
 # SUMS is the SHA-256 of SHA256SUMS. It travels between jobs as a job output, so
@@ -22,6 +23,14 @@
 #
 # This script never creates a tag. The owner does, after checking the draft, and
 # publish refuses a tag that is not on the commit it built.
+#
+# What this cannot prevent: anyone who can write releases here can still change
+# the draft between publish's last check and the publication, or the published
+# release at any later time. publish checks the release again right after
+# publishing, so a change by then fails the run, but installs may already see it.
+# A later change goes unnoticed. Immutable releases (a repository setting, off
+# today) lock the files and the tag at publication: they would close the later
+# window and make that last check final.
 #
 # Bash 3.2 or newer. Needs git, gh, jq, unzip, and shasum or sha256sum.
 # =============================================================================
@@ -103,7 +112,8 @@ cmd_build() {
 
     # The zip holds local times and compressor output, so fix the timezone, store
     # the files uncompressed (-0) and ignore this machine's git config. Then the
-    # same commit gives the same bytes everywhere.
+    # same commit gives the same bytes everywhere. The -c options also override the
+    # repository's own config; ignoring the other config files is a second layer.
     TZ=UTC LC_ALL=C GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_ATTR_NOSYSTEM=1 \
         git -c core.autocrlf=false -c core.eol=lf -c core.attributesFile=/dev/null \
         archive --format=zip -0 --prefix="$prefix/" -o "$dir/$ZIP" "$commit" || die "git archive failed."
@@ -156,7 +166,7 @@ cmd_notes() {
         '' '## Check where it came from' '' \
         'GitHub Actions built these files from the tagged commit. To check a download with the GitHub CLI:' \
         '' '```bash' \
-        "gh attestation verify $ZIP --repo $REPO --signer-workflow $SIGNER" \
+        "gh attestation verify $ZIP --repo $REPO --signer-workflow $SIGNER --source-ref refs/heads/main" \
         '```'
 }
 
@@ -215,20 +225,21 @@ check_release_commit() {
     ' "$WORK/pulls.json" >/dev/null 2>&1 || die "$GITHUB_SHA is not the merge of release/v$VERSION into main."
 }
 
-# Sets LATEST, without its v.
+# Sets LATEST to the full tag, v included.
 read_latest() {
     gh api "$API/releases/latest" > "$WORK/latest.json" || die "Could not read the latest release."
     LATEST=$(jq -r '.tag_name | strings' "$WORK/latest.json" 2>/dev/null) || LATEST=""
-    LATEST="${LATEST#v}"
-    [[ "$LATEST" =~ $VERSION_RE ]] || die "Unexpected latest release tag."
+    if [ "$LATEST" = "${LATEST#v}" ] || ! [[ "${LATEST#v}" =~ $VERSION_RE ]]; then
+        die "Unexpected latest release tag."
+    fi
 }
 
 # check_newer [or-equal]: an old run must never become the latest release.
 check_newer() {
     read_latest
-    if version_lt "$LATEST" "$VERSION"; then return 0; fi
-    if [ "${1:-}" = or-equal ] && [ "$LATEST" = "$VERSION" ]; then return 0; fi
-    die "$VERSION is not newer than the latest release, $LATEST."
+    if version_lt "${LATEST#v}" "$VERSION"; then return 0; fi
+    if [ "${1:-}" = or-equal ] && [ "$LATEST" = "v$VERSION" ]; then return 0; fi
+    die "v$VERSION is not newer than the latest release, $LATEST."
 }
 
 # --- the release on GitHub ------------------------------------------------------------------
@@ -264,6 +275,45 @@ require_our_draft() {
 
 reload_release() {
     gh api "$API/releases/$ID" > "$WORK/release.json" || die "Could not read release $ID."
+}
+
+# write_body <file> <jq object>: the request body for TAG, with title and note
+# taken from the commit, plus the given fields.
+write_body() {
+    local title="Cortado v$VERSION"
+    [ "$MODE" = release ] || title="Dry run of Cortado v$VERSION (never published)"
+    cmd_notes "$VERSION" "$GITHUB_SHA" > "$WORK/notes.md" || die "Could not write the release note."
+    jq -n --arg tag "$TAG" --arg sha "$GITHUB_SHA" --arg name "$title" --rawfile body "$WORK/notes.md" \
+        "{tag_name: \$tag, target_commitish: \$sha, name: \$name, body: \$body} + $2" > "$1" ||
+        die "Could not write the release body."
+}
+
+# Checks release ID as installs see it: tag, title, note, files and attestations.
+check_published() {
+    tag_is_ready || die "Could not read tag $TAG."
+    reload_release
+    write_body "$WORK/wanted.json" '{}'
+    # Line endings and trailing blanks may change on the way through GitHub.
+    jq -e --slurpfile wanted "$WORK/wanted.json" '
+        def text: tostring | gsub("\r"; "") | sub("\\s+$"; "");
+        .draft == false and .prerelease == false and .tag_name == $wanted[0].tag_name
+        and (.name | text) == ($wanted[0].name | text) and (.body | text) == ($wanted[0].body | text)
+    ' "$WORK/release.json" >/dev/null 2>&1 ||
+        die "The published release has another tag, title or note than the commit, or is a prerelease."
+    download_release "$WORK/published"
+    cmd_verify "$WORK/published"
+}
+
+# Runs check_published. On failure it stops the run and leaves the release alone:
+# what to do about a published release is the owner's decision.
+require_published() {
+    if (check_published); then return 0; fi
+    die "THE PUBLISHED RELEASE $TAG FAILED ITS CHECK (the reason is above). Installs can already see it, and nothing was undone.
+If the reason is only that GitHub could not be read, re-run the failed jobs: they check again.
+Otherwise the owner should, now:
+  1. Hide it from installs: gh release edit $TAG --repo $REPO --draft
+  2. Find who changed the title, the note or a file, on the release page and in the account's security log.
+  3. Release the next version. Never move the tag or reuse the number."
 }
 
 # Downloads the release's assets by id, so they belong to this very release.
@@ -364,15 +414,10 @@ cmd_ci_build() {
 }
 
 cmd_draft() {
-    local dir="$1" title try
+    local dir="$1" try
     require_write_run
     check_files "$dir"
-    cmd_notes "$VERSION" "$GITHUB_SHA" > "$WORK/notes.md"
-    title="Cortado v$VERSION"
-    [ "$MODE" = release ] || title="Dry run of Cortado v$VERSION (never published)"
-    jq -n --arg tag "$TAG" --arg sha "$GITHUB_SHA" --arg name "$title" --rawfile body "$WORK/notes.md" \
-        '{tag_name: $tag, target_commitish: $sha, name: $name, body: $body, draft: true, prerelease: false}' \
-        > "$WORK/body.json" || die "Could not write the release body."
+    write_body "$WORK/body.json" '{draft: true, prerelease: false}'
 
     find_release
     case "$COUNT" in
@@ -424,11 +469,9 @@ cmd_publish() {
     find_release
     [ "$COUNT" -eq 1 ] || die "Found $COUNT releases for $TAG, not one draft."
     if is_published; then
-        tag_is_ready || die "$TAG is published, but its tag could not be read."
-        download_release "$WORK/published"
-        cmd_verify "$WORK/published"
+        require_published
         read_latest
-        if version_lt "$LATEST" "$VERSION"; then
+        if version_lt "${LATEST#v}" "$VERSION"; then
             die "$TAG is published but $LATEST is still the latest. Run: gh release edit $TAG --repo $REPO --latest"
         fi
         say "$TAG is already published with these files. Nothing to do."
@@ -443,14 +486,16 @@ cmd_publish() {
     download_release "$WORK/final"
     cmd_verify "$WORK/final"
     check_newer
-    jq -n '{draft: false, prerelease: false, make_latest: "true"}' > "$WORK/publish.json" || die "Could not write the request."
+    # Everything again from the commit, so an edit to the draft's text is not published.
+    write_body "$WORK/publish.json" '{draft: false, prerelease: false, make_latest: "true"}'
     gh api --method PATCH "$API/releases/$ID" --input "$WORK/publish.json" > "$WORK/release.json" ||
         die "GitHub refused to publish $TAG. The draft and the tag are in place: follow 'If the workflow fails' in the cortado-release skill."
     is_published || die "GitHub did not publish $TAG."
+    require_published
 
     for try in 1 2 3 4 5 6 7 8 9 10 11 12; do
         read_latest
-        if [ "$LATEST" = "$VERSION" ]; then
+        if [ "$LATEST" = "$TAG" ]; then
             say "Published $TAG, now the latest release."
             return 0
         fi

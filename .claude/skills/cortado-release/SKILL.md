@@ -262,7 +262,8 @@ It must exit 0, say `draft: true`, and show the approved note. On Linux use `sha
 `shasum -a 256`. If any check fails, do not tag.
 
 **c. Create the tag.** This is the publication: the workflow publishes within about 15 seconds of
-seeing it. The full SHA matters, because a tag cannot be moved afterwards.
+seeing it, with the title and note from the commit, then checks the published release. The full SHA
+matters, because a tag cannot be moved afterwards.
 
 ```bash
 gh api repos/gcko/Cortado/git/refs -f ref="refs/tags/v$VERSION" -f sha="$SHA"
@@ -281,7 +282,8 @@ curl -fsLo /dev/null -w '%{http_code}\n' \
 (
   cd "$(mktemp -d)" && gh release download "v$VERSION" -R gcko/Cortado --pattern Cortado-source.zip &&
     gh attestation verify Cortado-source.zip --repo gcko/Cortado \
-      --signer-workflow gcko/Cortado/.github/workflows/release.yml           # exit 0
+      --signer-workflow gcko/Cortado/.github/workflows/release.yml \
+      --source-ref refs/heads/main                                           # exit 0
 )
 ```
 
@@ -306,7 +308,8 @@ installs, so there is no hurry.
 | `publish` timed out waiting for the tag | Create the tag (step 6c), then the same re-run |
 | No run started, or `build` refused the commit | Nothing exists on GitHub yet. Read why: the merge must come from `release/v$VERSION`, change `VERSION`, and be newer than the latest release. A fix on `main` cannot restart it, because only the merge that changes `VERSION` does. Use the manual route, or land the fix and release the next version |
 | `draft` says the release is not this workflow's draft | Someone made or changed a release for this tag. Look at it with the owner before going on |
-| The draft is good and tagged, but GitHub refused to publish it | Publish it as the owner: `gh release edit "v$VERSION" -R gcko/Cortado --draft=false --latest`. Then re-run the failed jobs, which check the published files, and do step 6d |
+| The draft is good and tagged, but GitHub refused to publish it | Run step 6b again, right before publishing: the draft may have changed since the first check. If it passes, publish at once as the owner: `gh release edit "v$VERSION" -R gcko/Cortado --draft=false --latest`. Then re-run the failed jobs, which check the published release, and do step 6d |
+| `publish` says the published release failed its check | Installs can already see it, and the workflow undoes nothing. If GitHub could not be read, re-run the failed jobs. If a file, the title or the note differs, tell the owner at once. With their yes, hide it with `gh release edit "v$VERSION" -R gcko/Cortado --draft`, find out who changed it, and release the next version |
 | The tag is on the wrong commit | Never move it. Release the next version |
 
 ### The manual route
@@ -322,8 +325,9 @@ gh run cancel "$RUN" -R gcko/Cortado                       # skip it if the run 
 gh release view "v$VERSION" -R gcko/Cortado --json isDraft,assets,author
 ```
 
-If a draft is there and passes step 6b, tag it (step 6c) and publish it with the `gh release edit`
-line above. If it fails step 6b, delete the draft with the owner's yes
+If a draft is there and passes step 6b, tag it (the first command of step 6c), run step 6b once more,
+and at once publish it with the `gh release edit` line above. Then run step 6b a last time: it must
+pass again and say `draft: false`. If the draft fails step 6b, delete the draft with the owner's yes
 (`gh release delete "v$VERSION" -R gcko/Cortado`, never with `--cleanup-tag`).
 
 With no release left for the tag, write the note to a file with

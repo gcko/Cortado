@@ -92,10 +92,10 @@ bash get-cortado.sh
   shasum -a 256 -c --ignore-missing SHA256SUMS   # or: sha256sum -c --ignore-missing SHA256SUMS
   ```
 
-- Releases after v2.2.0 are built and signed by GitHub Actions, unless the release note says otherwise. With the [GitHub CLI](https://cli.github.com) you can check that a downloaded file came from this repository's release workflow. It works for `Cortado-source.zip` and `SHA256SUMS` too. The installers don't run this check.
+- Releases after v2.2.0 are built and signed by GitHub Actions, unless the release note says otherwise. With the [GitHub CLI](https://cli.github.com) you can check that a downloaded file came from this repository's release workflow, run on `main`. It works for `Cortado-source.zip` and `SHA256SUMS` too. The installers don't run this check.
 
   ```bash
-  gh attestation verify get-cortado.sh --repo gcko/Cortado --signer-workflow gcko/Cortado/.github/workflows/release.yml
+  gh attestation verify get-cortado.sh --repo gcko/Cortado --signer-workflow gcko/Cortado/.github/workflows/release.yml --source-ref refs/heads/main
   ```
 
 ## Installer options
