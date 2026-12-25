@@ -36,7 +36,7 @@ module_cost() {
     local show_burn="${COST_SHOW_BURN_RATE:-true}"
     local show_tpm="${COST_SHOW_TPM:-true}"
     local tpm_icon
-    ascii_glyph_reply "${COST_TPM_ICON:-⚡}" "⚡" ""; tpm_icon=$REPLY
+    ascii_glyph_reply "${COST_TPM_ICON:-${_THEME_NO_ICON-⚡}}" "⚡" ""; tpm_icon=$REPLY
     local compact="${COST_COMPACT:-false}"
     local min_display="${COST_MINIMUM_DISPLAY:-0.01}"
     [[ "$min_display" =~ ^[0-9]+(\.[0-9]+)?$ ]] || min_display=0.01
@@ -60,8 +60,8 @@ module_cost() {
         session_cost="${session_cost#-}"  # Normalize signed zero.
         safe_int_reply "${COST_DECIMAL_PLACES:-2}" 2; decimals=$REPLY
         printf -v cost_fmt "%.${decimals}f" "$session_cost" 2>/dev/null || cost_fmt="$session_cost"
-        get_icon_reply "${COST_ICON:-💰}" "COST:"; icon=$REPLY
-        result="$icon \$${cost_fmt}"
+        get_icon_reply "${COST_ICON:-${_THEME_NO_ICON-💰}}" "COST:"; icon=$REPLY
+        result="${icon:+$icon }\$${cost_fmt}"
 
         if [ "$show_burn" = "true" ] && ! is_compact "$compact" &&
             [ "$session_duration_ms" -gt 0 ]; then

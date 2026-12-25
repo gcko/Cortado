@@ -40,10 +40,11 @@
 #   PROJECT_ICON_*          - Custom icons for each project type
 # =============================================================================
 
-# Get project icon (allows custom overrides)
+# Get project icon (allows custom overrides). A theme may have one icon for
+# every type, or none.
 _get_project_icon() {
     local project_type="$1"
-    local default_icon="$2"
+    local default_icon="${_THEME_PROJECT_ICON-$2}"
 
     case "$project_type" in
         nuxt)    echo "${PROJECT_ICON_NUXT:-$default_icon}" ;;
@@ -74,7 +75,8 @@ _format_project() {
     local name="$2"
     local style="${PROJECT_STYLE:-both}"
 
-    if [ "${USE_ICONS:-true}" != "true" ]; then
+    # In ASCII mode, or under a theme without an icon here, the name stands alone.
+    if [ "${USE_ICONS:-true}" != "true" ] || [ -z "$icon${_THEME_PROJECT_ICON-default}" ]; then
         echo "$name"
         return
     fi

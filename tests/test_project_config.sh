@@ -148,19 +148,19 @@ for theme in default monochrome; do
 done
 
 printf '%s\n' 'COLOR_THEME=default' 'unset MODEL_ICON' >> "$CLAUDE_CONFIG_DIR/cortado.conf"
-printf '%s\n' 'COLOR_THEME=minimal' > "$PROJECT_FILE"
+printf '%s\n' 'COLOR_THEME=vibrant' > "$PROJECT_FILE"
 out=$(APP_SANDBOX_CONTAINER_ID=fixture MODEL_ICON=ENV-ICON render)
 assert_eq "a project theme cannot fill an inherited icon the trusted config unsets" \
     $'🤖 Test x 🔒\nUSE_ICONS=true STATUS_STYLE=dots MODEL_ICON=<unset> SEPARATOR=< x >' "$out"
 out=$(APP_SANDBOX_CONTAINER_ID=fixture render)
 assert_eq "a project theme can still fill an unprotected empty icon" \
-    $'◈ Test x 🔒\nUSE_ICONS=true STATUS_STYLE=dots MODEL_ICON=<◈> SEPARATOR=< x >' "$out"
+    $'🧠 Test x 🔒\nUSE_ICONS=true STATUS_STYLE=dots MODEL_ICON=<🧠> SEPARATOR=< x >' "$out"
 
 printf '%s\n' 'COLOR_THEME=nerd' 'readonly SEPARATOR BASH_COMMAND' >> "$CLAUDE_CONFIG_DIR/cortado.conf"
 printf '%s\n' 'COLOR_THEME=default' > "$PROJECT_FILE"
 out=$(APP_SANDBOX_CONTAINER_ID=fixture MODEL_ICON=ENV-ICON SEPARATOR=' x ' BASH_COMMAND=fixture render 2>&1)
-assert_eq "a trusted theme's empty icon stays defined and read-only settings stay quiet" \
-    $'🤖 Test x 🔒\nUSE_ICONS=true STATUS_STYLE=dots MODEL_ICON=<> SEPARATOR=< x >' "$out"
+assert_eq "a trusted theme's icon stays and read-only settings stay quiet" \
+    $'\xef\x91\xb7 Test x 🔒\nUSE_ICONS=true STATUS_STYLE=dots MODEL_ICON=<\xef\x91\xb7> SEPARATOR=< x >' "$out"
 printf '%s\n' 'COLOR_THEME=default' >> "$CLAUDE_CONFIG_DIR/cortado.conf"
 
 printf '%s\n' 'DISPLAY_MODE=compact' > "$PROJECT_FILE"
@@ -402,6 +402,14 @@ for save in early final; do
         "$(cat "$PROJECT_FILE" 2>/dev/null)"
     assert_eq "$save project menu omits the WAN menu" "" "$(sed -n '/WAN IP (privacy)/p' "$TEST_BASE/result")"
 done
+
+rm -f "$PROJECT_FILE"
+rc=0
+printf '%s\n' 'COLOR_THEME=monochrome' > "$PROJECT_FILE"
+project_menu $'\n\n\n\n\e[B\e[B\e[B\ny\n' > "$TEST_BASE/result" 2>&1 || rc=$?
+assert_eq "the menu offers nerd, and says what it needs" \
+    $'0 COLOR_THEME="nerd"\nnerd draws its icons only if your terminal uses a Nerd Font.' \
+    "$rc $(cat "$PROJECT_FILE" 2>/dev/null)"$'\n'"$(sed -n '/^nerd draws/p' "$TEST_BASE/result")"
 
 rm -f "$PROJECT_FILE"
 rc=0

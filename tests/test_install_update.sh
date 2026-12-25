@@ -1267,6 +1267,35 @@ for scenario in writable-destination refused-source; do
     fi
 done
 
+# --- The theme menu offers every theme, and writes the one that was picked ---
+theme_for() (
+    icons="$1"
+    pick="$2"
+    # shellcheck disable=SC2329 # The installer calls both.
+    show_statusline_preview() { :; }
+    # shellcheck disable=SC2329
+    interactive_choice() {
+        local title="$1" i=0 option
+        shift
+        CHOICE_RESULT=0
+        if [ "$title" = "Icon Style:" ] && [ "$icons" = false ]; then CHOICE_RESULT=1; fi
+        [ "$title" = "Color Theme:" ] || return 0
+        for option in "$@"; do
+            case "$option" in "$pick|"*) CHOICE_RESULT=$i; OFFERED=yes ;; esac
+            i=$((i + 1))
+        done
+    }
+    OFFERED=no
+    interactive_display_preferences > /dev/null 2>&1
+    echo "$OFFERED $COLOR_THEME"
+)
+for pick in Default Monochrome Minimal Vibrant Nerd; do
+    assert_eq "the installer offers the $pick theme" "yes $(printf '%s' "$pick" | tr '[:upper:]' '[:lower:]')" "$(theme_for true "$pick")"
+done
+# Without icons these themes print the default labels, so there is no choice to offer.
+assert_eq 'an install without emoji does not offer nerd' 'no default' "$(theme_for false Nerd)"
+assert_eq 'an install without emoji still offers monochrome' 'yes monochrome' "$(theme_for false Monochrome)"
+
 echo ""
 echo "Results: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ] && exit 0 || exit 1

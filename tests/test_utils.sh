@@ -206,10 +206,9 @@ USE_ICONS="true"
 
 # -----------------------------------------------------------------------------
 # theme_default_icon <module> [theme]
-# Preview glyph for a module. For minimal/vibrant/monochrome it must equal the
+# Preview glyph for a module. For every theme but default it must equal the
 # glyph apply_theme assigns to that module's icon variable when it is unset, so
-# the preview cannot drift from the real theme table. Nerd has no icon glyphs,
-# and the default theme keeps its USE_ICONS/USE_EMOJI text-label fallbacks.
+# the preview cannot drift from the real theme table. The default theme keeps its USE_ICONS/USE_EMOJI text-label fallbacks.
 # Each probe runs in a subshell so apply_theme's writes stay out of this shell.
 # -----------------------------------------------------------------------------
 echo "=== theme_default_icon Tests ==="
@@ -229,13 +228,20 @@ theme_icon_probe() {
 }
 
 for theme in minimal vibrant monochrome nerd; do
-    for module in directory context git model cost time battery cpu memory node; do
+    for module in directory context git project model cost time battery sandbox version \
+        cpu memory disk network docker node; do
         assert_eq "theme_default_icon $theme/$module matches apply_theme" \
             "$(theme_icon_probe "$theme" "$module")" \
             "$(theme_default_icon "$module" "$theme")"
     done
 done
-assert_eq "nerd theme_default_icon is empty" "" "$(theme_default_icon directory nerd)"
+assert_eq "nerd has a folder glyph" $'\xef\x81\xbc' "$(theme_default_icon directory nerd)"
+assert_eq "minimal has no folder icon" "" "$(theme_default_icon directory minimal)"
+assert_eq "the status sample follows the theme" "🟢 · ✅ ✓" \
+    "$(theme_status_glyph default) $(theme_status_glyph minimal) $(theme_status_glyph vibrant) $(theme_status_glyph nerd)"
+assert_eq "the sample bar follows the theme and a chosen cell" "███░░ ━━━── 🟪🟪🟪⬜⬜ ###░░" \
+    "$(theme_sample_bar) $(COLOR_THEME=minimal; theme_sample_bar) $(COLOR_THEME=vibrant; theme_sample_bar) $(
+        COLOR_THEME=nerd PROGRESS_BAR_FILLED='#'; theme_sample_bar)"
 
 # The default theme keeps its explicit label fallbacks, unchanged.
 USE_ICONS="false"

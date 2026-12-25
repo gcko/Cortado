@@ -111,6 +111,8 @@ The same session with the monochrome theme in compact mode:
 DIR: coffee-shop|CTX: ███░░░░░ 41%[OK] (78k->compact)|GIT: main [*+]|Node.js (dev)|MODEL: Opus 5.5|COST: $1.84|5h:38%[OK] 7d:71%[MED]|TIME: 11/27 09:23 AM|BAT: 100% AC
 ```
 
+There are three more [themes](docs/configuration.md#themes): `minimal`, `vibrant` and `nerd`.
+
 Context usage has three levels:
 
 | Indicator | Context used |
@@ -179,7 +181,7 @@ The installer offers to restore the statusline you had before, and removes the `
 
 ## Contributing
 
-[AGENTS.md](AGENTS.md) is the contributor guide: architecture, coding conventions, tests and the checks to run before a pull request. Regression tests live in `tests/` and each runs on its own, for example `bash tests/test_utils.sh`.
+Start with [CONTRIBUTING.md](CONTRIBUTING.md). Report security problems privately, as [SECURITY.md](SECURITY.md) explains. [AGENTS.md](AGENTS.md) has the full rules: architecture, coding conventions, tests and the checks to run before a pull request. Regression tests live in `tests/` and each runs on its own, for example `bash tests/test_utils.sh`.
 
 ## Credits
 

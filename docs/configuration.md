@@ -117,10 +117,58 @@ The installer and `cortado config` set these for you:
 | Status indicators | 🟢🟡🔴 emoji, ●●● dots, or [OK][WARN] ASCII |
 | Progress bars | ████░░ blocks, ▓▓▓░░ shaded, ●●●○○ circles, #### hash |
 | Separators | \| pipe, ║ double, › arrow, • bullet, : colon |
-| Color theme | `default` (emoji) or `monochrome` (ASCII labels and status indicators) |
+| Color theme | `default` (emoji), `minimal`, `vibrant`, `nerd` or `monochrome` (ASCII labels and status indicators); see [Themes](#themes) |
 | Display mode | Normal, compact or verbose |
 
-Existing configs can still use the `minimal`, `vibrant` or `nerd` themes. With the shipped display settings they look like `default`.
+## Themes
+
+Set one with `cortado config --set COLOR_THEME=minimal`, or in the menu, and go back with `cortado config --set COLOR_THEME=default`. Here is one session under each, first healthy, then close to its limits, then before Claude Code has sent any readings.
+
+`default` uses standard emoji:
+
+```
+📁 cortado | 📊 ███░░░░░ 42% 🟢 (76k→⚡) | 🌿 main [●] 📝 3 | 🤖 Opus 5.6 | 5h:23% 🟢 7d:41% 🟢 | 🔋 87%
+📁 cortado | 📊 ██████░░ 78% 🔴 (4k→⚡) | 🌿 main [●] 📝 3 | 🤖 Opus 5.6 | 5h:96% 🔴 7d:63% 🟡 | 🔴 8%
+📁 cortado | 📊 -- | 🌿 main [●] 📝 3 | 🤖 Opus 5.6 | 5h:-- 7d:-- | 🔋 --
+```
+
+`minimal` has no icons, only a short word where a number would be unclear. A healthy status is a faint dot, and trouble gets louder: `!`, `!!`, `!!!`.
+
+```
+cortado | ctx ━━━───── 42% · (76k→↻) | main [●] 3 | Opus 5.6 | 5h:23% · 7d:41% · | bat 87%
+cortado | ctx ━━━━━━── 78% !!! (4k→↻) | main [●] 3 | Opus 5.6 | 5h:96% !!! 7d:63% ! | bat crit 8%
+cortado | ctx -- | main [●] 3 | Opus 5.6 | 5h:-- 7d:-- | bat --
+```
+
+`vibrant` has brighter emoji, a purple bar and a different shape for each level (✅ 🔔 🔥 🚨), so you don't have to tell green from red. Its bar has 5 steps rather than 8.
+
+```
+📂 cortado | 🎯 🟪🟪⬜⬜⬜ 42% ✅ (76k→🧹) | 🔀 main [●] 📝 3 | 🧠 Opus 5.6 | 5h:23% ✅ 7d:41% ✅ | 🔋 87%
+📂 cortado | 🎯 🟪🟪🟪⬜⬜ 78% 🚨 (4k→🧹) | 🔀 main [●] 📝 3 | 🧠 Opus 5.6 | 5h:96% 🚨 7d:63% 🔔 | 🚨 8%
+📂 cortado | 🎯 -- | 🔀 main [●] 📝 3 | 🧠 Opus 5.6 | 5h:-- 7d:-- | 🔋 --
+```
+
+`nerd` takes its icons from a [Nerd Font](https://www.nerdfonts.com/), which your terminal must be set to use. The example names each icon, because this page can't draw them. Without such a font you see a box or a blank in those places. The status marks (`✓`, `▲`, `▲▲`, `✗`) and the bar are ordinary characters, so every level and number still reads.
+
+```
+<folder> cortado | <gauge> ▰▰▰▱▱▱▱▱ 42% ✓ (76k→<compress>) | <branch> main [●] <file> 3 | <robot> Opus 5.6 | 5h:23% ✓ 7d:41% ✓ | <battery> 87%
+<folder> cortado | <gauge> ▰▰▰▰▰▰▱▱ 78% ✗ (4k→<compress>) | <branch> main [●] <file> 3 | <robot> Opus 5.6 | 5h:96% ✗ 7d:63% ▲ | <empty battery> 8%
+<folder> cortado | <gauge> -- | <branch> main [●] <file> 3 | <robot> Opus 5.6 | 5h:-- 7d:-- | <battery> --
+```
+
+`monochrome` turns on [ASCII mode](#ascii-mode). `USE_ICONS="false"` does too, and then `minimal`, `vibrant` and `nerd` look the same as `default`.
+
+### Settings that override a theme
+
+An icon or status mark set in any config file, or exported in the environment, wins over the theme, even one equal to the default: `GIT_ICON="🌿"` keeps the plant under `minimal`. So does `STATUS_STYLE="ascii"` or `"dots"`, which replaces the theme's status marks. The progress bar works differently, because the installer always writes it: `PROGRESS_BAR_FILLED="█"`, `PROGRESS_BAR_EMPTY="░"` and `PROGRESS_BAR_WIDTH=8` count as not set, and another width wins. If you choose either bar character yourself, the theme leaves the whole bar alone, width included.
+
+`cortado config --show` lists the icons, status marks and bar settings that override the theme you use:
+
+```
+These settings override the minimal theme: STATUS_GREEN GIT_ICON
+```
+
+If you copied all of `cortado.conf` from version 2.2 or earlier into your own config, it sets every icon, and those hide the theme. Delete its `*_ICON`, `STATUS_GREEN`, `STATUS_YELLOW` and `STATUS_RED` lines, except the ones you chose yourself. The packaged file now lists them as comments.
 
 ## ASCII mode
 
@@ -151,7 +199,7 @@ The common settings, with their defaults:
 # Global
 SEPARATOR=" | "                # Between segments (or " › ", " • ", and so on)
 DISPLAY_MODE="normal"          # "normal", "compact" or "verbose"
-COLOR_THEME="default"          # "default" or "monochrome"
+COLOR_THEME="default"          # "default", "minimal", "vibrant", "nerd" or "monochrome"
 USE_ICONS="true"               # Emoji icons
 USE_STATUS_INDICATORS="true"   # Colored status dots or emoji
 STATUS_STYLE="emoji"           # "emoji", "ascii" or "dots"
@@ -159,10 +207,11 @@ STATUS_STYLE="emoji"           # "emoji", "ascii" or "dots"
 # Custom status indicators, used when STATUS_STYLE="emoji".
 # The monochrome theme sets STATUS_STYLE="ascii" and USE_ICONS="false".
 # With USE_ICONS="false" the four below print as labels unless you change them.
-STATUS_GREEN="🟢"
-STATUS_YELLOW="🟡"
-STATUS_ORANGE="🟠"             # Rate limits use the fourth, orange level
-STATUS_RED="🔴"
+# Set one only to change it, since it then wins over the theme.
+# STATUS_GREEN="🟢"
+# STATUS_YELLOW="🟡"
+# STATUS_ORANGE="🟠"           # Rate limits use the fourth, orange level
+# STATUS_RED="🔴"
 
 # Progress bars
 PROGRESS_BAR_WIDTH=8

@@ -1,9 +1,9 @@
 #!/bin/bash
 # ABOUTME: ASCII mode (USE_ICONS=false, or the monochrome theme) prints no
 # ABOUTME: character outside ASCII except the progress bar, in any module state.
-# Renders run cortado.sh with the packaged cortado.conf, which sets every glyph,
-# so a module that prints a configured symbol unchanged fails here, and again
-# without it, as an installer's copy runs, so a theme's own glyphs do too. A
+# Renders run cortado.sh with the packaged cortado.conf, and again without it, as
+# an installer's copy runs, so a module or theme that prints a glyph of its own
+# fails here. tests/test_themes.sh covers a config that sets every glyph. A
 # module added to modules/ is rendered automatically and must list its states
 # below.
 set -u

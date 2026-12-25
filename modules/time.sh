@@ -36,17 +36,21 @@ _time_read() {
     fi
 }
 
+# The icon and the space after it, or nothing for a theme without icons.
 _time_icon_reply() {
+    REPLY=
+    [ -n "$1" ] || return 0
     get_icon_reply "$@"
     # Preserve the existing echo and newline handling for unusual icon values.
     case "$REPLY" in -*|*\\*|*$'\n') REPLY=$(get_icon "$@") ;; esac
+    REPLY="$REPLY "
 }
 
 module_time() {
     local date_icon clock_icon
-    _time_icon_reply "${TIME_DATE_ICON:-📅}" "DATE:"
+    _time_icon_reply "${TIME_DATE_ICON:-${_THEME_NO_ICON-📅}}" "DATE:"
     date_icon=$REPLY
-    _time_icon_reply "${TIME_CLOCK_ICON:-🕐}" "TIME:"
+    _time_icon_reply "${TIME_CLOCK_ICON:-${_THEME_NO_ICON-🕐}}" "TIME:"
     clock_icon=$REPLY
     local show_date="${TIME_SHOW_DATE:-true}"
     local show_time="${TIME_SHOW_TIME:-true}"
@@ -59,22 +63,26 @@ module_time() {
     # Compact mode: single combined output
     if [ "$compact" = "true" ] || is_compact; then
         if [ "$show_date" = "true" ] && [ "$show_time" = "true" ]; then
-            result="$clock_icon $(_time_read "$date_fmt $time_fmt")"
+            result="$clock_icon$(_time_read "$date_fmt $time_fmt")"
         elif [ "$show_date" = "true" ]; then
-            result="$date_icon $(_time_read "$date_fmt")"
+            result="$date_icon$(_time_read "$date_fmt")"
         elif [ "$show_time" = "true" ]; then
-            result="$clock_icon $(_time_read "$time_fmt")"
+            result="$clock_icon$(_time_read "$time_fmt")"
         fi
     else
         # Normal mode: separate date and time
         if [ "$show_date" = "true" ]; then
-            result="$date_icon $(_time_read "$date_fmt")"
+            result="$date_icon$(_time_read "$date_fmt")"
         fi
 
         if [ "$show_time" = "true" ]; then
-            result="${result:+$result }$clock_icon $(_time_read "$time_fmt")"
+            result="${result:+$result }$clock_icon$(_time_read "$time_fmt")"
         fi
     fi
 
+    # Without an icon, a bare "--" would not say what is missing.
+    if [ -z "$date_icon$clock_icon" ]; then
+        case "$result" in --*) result="time $result" ;; esac
+    fi
     echo "$result"
 }

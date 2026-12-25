@@ -494,62 +494,163 @@ cache_clear() {
 # =============================================================================
 # COLOR THEME SYSTEM
 # =============================================================================
-# Themes define the visual style of status indicators and icons
-# Call apply_theme() after loading config to set up theme-specific values
+# Themes define the visual style of status indicators and icons.
+# Call apply_theme() after loading config. A value set in any config, or in the
+# environment, wins over the theme, so a theme fills only what is empty.
 
+# _theme_default <setting> <theme value>
+_theme_default() {
+    if [ -z "${!1:-}" ]; then
+        printf -v "$1" '%s' "$2"
+    elif [ "${!1}" != "$2" ]; then
+        _THEME_OVERRIDES="$_THEME_OVERRIDES $1"
+    fi
+}
+
+# _theme_bar <filled cell> <empty cell> [width]
+# The installer and the packaged config always write the bar, so the shipped
+# values there say nothing about what the user chose. The two cells are a pair:
+# with one of the user's own in place, both cells and the width stay as set.
+_theme_bar() {
+    local chosen=
+    case "${PROGRESS_BAR_FILLED:-}" in ''|'█'|"$1") ;; *) chosen=" PROGRESS_BAR_FILLED" ;; esac
+    case "${PROGRESS_BAR_EMPTY:-}" in ''|'░'|"$2") ;; *) chosen="$chosen PROGRESS_BAR_EMPTY" ;; esac
+    if [ -n "$chosen" ]; then
+        _THEME_OVERRIDES="$_THEME_OVERRIDES$chosen"
+        return 0
+    fi
+    PROGRESS_BAR_FILLED=$1 PROGRESS_BAR_EMPTY=$2
+    [ -n "${3:-}" ] || return 0
+    [ "${PROGRESS_BAR_WIDTH:-}" != 8 ] || PROGRESS_BAR_WIDTH=
+    _theme_default PROGRESS_BAR_WIDTH "$3"
+}
+
+# Besides the settings, a theme may set these for the modules:
+#   _THEME_NO_ICON      - set (and empty) when a setting left empty means no icon
+#                         rather than the module's own emoji
+#   _THEME_PROJECT_ICON - one icon for every project type, or none if empty
+#   _THEME_DOCKER_ON, _THEME_DOCKER_OFF - Docker's two status marks
+#   _THEME_OVERRIDES    - settings that kept another value than the theme's
 apply_theme() {
     local theme="${COLOR_THEME:-default}"
+    unset _THEME_NO_ICON _THEME_PROJECT_ICON _THEME_DOCKER_ON _THEME_DOCKER_OFF
+    _THEME_OVERRIDES=
 
     # ASCII mode looks the same under every theme that draws glyphs.
     case "$theme" in
         minimal|vibrant|nerd) [ "${USE_ICONS:-true}" = "true" ] || theme=default ;;
     esac
 
+    # Each theme has a different mark, never empty, for each status level. The
+    # status helpers join and split the marks at spaces.
     case "$theme" in
         minimal)
-            # Subtle, understated - simple geometric shapes
-            STATUS_GREEN="${STATUS_GREEN:-◦}"
-            STATUS_YELLOW="${STATUS_YELLOW:-◦}"
-            STATUS_ORANGE="${STATUS_ORANGE:-◦}"
-            STATUS_RED="${STATUS_RED:-●}"
-            # Minimal icons - simple arrows and symbols
-            DIRECTORY_ICON="${DIRECTORY_ICON:-→}"
-            CONTEXT_ICON="${CONTEXT_ICON:-◐}"
-            GIT_ICON="${GIT_ICON:-⎇}"
-            MODEL_ICON="${MODEL_ICON:-◈}"
-            COST_ICON="${COST_ICON:-$}"
-            TIME_DATE_ICON="${TIME_DATE_ICON:-}"
-            TIME_CLOCK_ICON="${TIME_CLOCK_ICON:-}"
-            BATTERY_ICON="${BATTERY_ICON:-⚡}"
-            CPU_ICON="${CPU_ICON:-▪}"
-            MEMORY_ICON="${MEMORY_ICON:-▫}"
-            NODE_ICON="${NODE_ICON:-⬡}"
-            # Minimal progress bar
-            PROGRESS_BAR_FILLED="${PROGRESS_BAR_FILLED:-▪}"
-            PROGRESS_BAR_EMPTY="${PROGRESS_BAR_EMPTY:-·}"
+            # No icons. A short word where a number alone would be ambiguous.
+            _THEME_NO_ICON=
+            _THEME_PROJECT_ICON=
+            _theme_default STATUS_GREEN '·'
+            _theme_default STATUS_YELLOW '!'
+            _theme_default STATUS_ORANGE '!!'
+            _theme_default STATUS_RED '!!!'
+            _theme_default DIRECTORY_ICON ''
+            _theme_default GIT_ICON ''
+            _theme_default GIT_FILE_ICON ''
+            _theme_default MODEL_ICON ''
+            _theme_default MODEL_THINKING_ICON ''
+            _theme_default COST_ICON ''
+            _theme_default COST_TPM_ICON ''
+            _theme_default TIME_DATE_ICON ''
+            _theme_default TIME_CLOCK_ICON ''
+            _theme_default CONTEXT_ICON ctx
+            _theme_default CONTEXT_COMPACT_ICON '↻'
+            _theme_default PROJECT_DEV_ICON dev
+            _theme_default PROJECT_BUILD_ICON build
+            _theme_default BATTERY_ICON bat
+            _theme_default BATTERY_LOW_ICON 'bat low'
+            _theme_default BATTERY_CRITICAL_ICON 'bat crit'
+            _theme_default BATTERY_CHARGING_ICON '+'
+            _theme_default SANDBOX_ICON sandbox
+            _theme_default VERSION_ICON cortado
+            _theme_default UPDATE_ICON update
+            _theme_default CPU_ICON cpu
+            _theme_default MEMORY_ICON mem
+            _theme_default DISK_ICON disk
+            _theme_default NETWORK_ICON net
+            _theme_default LOAD_ICON load
+            _theme_default UPTIME_ICON up
+            _theme_default TEMP_ICON temp
+            _theme_default BRIGHTNESS_ICON light
+            _theme_default PROC_ICON procs
+            _theme_default DOCKER_ICON docker
+            _theme_default NODE_ICON node
+            _theme_bar '━' '─'
+            _THEME_DOCKER_ON=$STATUS_GREEN _THEME_DOCKER_OFF=-
             ;;
 
         vibrant)
-            # Bold, expressive - colorful emoji with more impact
-            STATUS_GREEN="${STATUS_GREEN:-💚}"
-            STATUS_YELLOW="${STATUS_YELLOW:-💛}"
-            STATUS_ORANGE="${STATUS_ORANGE:-🧡}"
-            STATUS_RED="${STATUS_RED:-❤️}"
-            # Vibrant icons - more expressive emoji
-            DIRECTORY_ICON="${DIRECTORY_ICON:-📂}"
-            CONTEXT_ICON="${CONTEXT_ICON:-🎯}"
-            GIT_ICON="${GIT_ICON:-🔀}"
-            MODEL_ICON="${MODEL_ICON:-🧠}"
-            COST_ICON="${COST_ICON:-💸}"
-            TIME_DATE_ICON="${TIME_DATE_ICON:-🗓️}"
-            TIME_CLOCK_ICON="${TIME_CLOCK_ICON:-⏰}"
-            BATTERY_ICON="${BATTERY_ICON:-🔌}"
-            CPU_ICON="${CPU_ICON:-⚙️}"
-            MEMORY_ICON="${MEMORY_ICON:-💾}"
-            NODE_ICON="${NODE_ICON:-💎}"
-            # Vibrant progress bar
-            PROGRESS_BAR_FILLED="${PROGRESS_BAR_FILLED:-▓}"
-            PROGRESS_BAR_EMPTY="${PROGRESS_BAR_EMPTY:-░}"
+            # Colour from emoji, and a shape for each level. All are always two
+            # columns wide, with no variation selector. The other icons stay.
+            _theme_default STATUS_GREEN '✅'
+            _theme_default STATUS_YELLOW '🔔'
+            _theme_default STATUS_ORANGE '🔥'
+            _theme_default STATUS_RED '🚨'
+            _theme_default DIRECTORY_ICON '📂'
+            _theme_default CONTEXT_ICON '🎯'
+            _theme_default CONTEXT_COMPACT_ICON '🧹'
+            _theme_default GIT_ICON '🔀'
+            _theme_default MODEL_ICON '🧠'
+            _theme_default COST_ICON '💸'
+            _theme_default TIME_DATE_ICON '📆'
+            _theme_default TIME_CLOCK_ICON '⏰'
+            _theme_default BATTERY_CRITICAL_ICON '🚨'
+            _theme_default MEMORY_ICON '🧮'
+            # Five, because these squares are two columns wide.
+            _theme_bar '🟪' '⬜' 5
+            _THEME_DOCKER_ON=$STATUS_GREEN
+            ;;
+
+        nerd)
+            # Icons from a Nerd Font (the codepoints are the same in 2.3 and
+            # 3.4), as bytes because an editor may not show them. The marks and
+            # the bar are plain Unicode, so they read without that font too.
+            _theme_default STATUS_GREEN '✓'
+            _theme_default STATUS_YELLOW '▲'
+            _theme_default STATUS_ORANGE '▲▲'
+            _theme_default STATUS_RED '✗'
+            _theme_default DIRECTORY_ICON $'\xef\x81\xbc'  # F07C folder_open
+            _theme_default CONTEXT_ICON $'\xef\x83\xa4'  # F0E4 tachometer
+            _theme_default CONTEXT_COMPACT_ICON $'\xef\x81\xa6'  # F066 compress
+            _theme_default GIT_ICON $'\xee\x82\xa0'  # E0A0 branch
+            _theme_default GIT_FILE_ICON $'\xef\x83\xb6'  # F0F6 file_text_o
+            _theme_default PROJECT_DEV_ICON $'\xef\x84\xb5'  # F135 rocket
+            _theme_default PROJECT_BUILD_ICON $'\xef\x82\xad'  # F0AD wrench
+            _theme_default MODEL_ICON $'\xef\x91\xb7'  # F477 hubot
+            _theme_default MODEL_THINKING_ICON $'\xef\x83\xab'  # F0EB lightbulb_o
+            _theme_default COST_ICON $'\xef\x83\x96'  # F0D6 money
+            _theme_default COST_TPM_ICON $'\xef\x83\xa7 '  # F0E7 bolt; the number follows it directly
+            _theme_default TIME_DATE_ICON $'\xef\x81\xb3'  # F073 calendar
+            _theme_default TIME_CLOCK_ICON $'\xef\x80\x97'  # F017 clock_o
+            _theme_default BATTERY_ICON $'\xef\x89\x80'  # F240 battery_full
+            _theme_default BATTERY_LOW_ICON $'\xef\x89\x83'  # F243 battery_quarter
+            _theme_default BATTERY_CRITICAL_ICON $'\xef\x89\x84'  # F244 battery_empty
+            _theme_default BATTERY_CHARGING_ICON $'\xef\x87\xa6'  # F1E6 plug
+            _theme_default SANDBOX_ICON $'\xef\x80\xa3'  # F023 lock
+            _theme_default VERSION_ICON $'\xef\x83\xb4'  # F0F4 coffee
+            _theme_default UPDATE_ICON $'\xef\x82\xaa'  # F0AA arrow_circle_up
+            _theme_default CPU_ICON $'\xef\x8b\x9b'  # F2DB microchip
+            _theme_default MEMORY_ICON $'\xee\x89\xa6'  # E266 chip
+            _theme_default DISK_ICON $'\xef\x82\xa0'  # F0A0 hdd_o
+            _theme_default NETWORK_ICON $'\xef\x82\xac'  # F0AC globe
+            _theme_default LOAD_ICON $'\xef\x88\x81'  # F201 line_chart
+            _theme_default UPTIME_ICON $'\xef\x80\x91'  # F011 power_off
+            _theme_default TEMP_ICON $'\xef\x8b\x89'  # F2C9 thermometer_half
+            _theme_default BRIGHTNESS_ICON $'\xef\x86\x85'  # F185 sun_o
+            _theme_default PROC_ICON $'\xef\x82\x85'  # F085 cogs
+            _theme_default DOCKER_ICON $'\xef\x8c\x88'  # F308 docker
+            _theme_default NODE_ICON $'\xee\x9c\x98'  # E718 nodejs_small
+            _THEME_PROJECT_ICON=$'\xef\x86\xb2'  # F1B2 cube
+            _theme_bar '▰' '▱'
+            _THEME_DOCKER_ON=$STATUS_GREEN _THEME_DOCKER_OFF=-
             ;;
 
         monochrome)
@@ -578,29 +679,6 @@ apply_theme() {
             USE_ICONS="false"
             ;;
 
-        nerd)
-            # Nerd Font icons - requires Nerd Font installed
-            STATUS_GREEN="${STATUS_GREEN:-}"
-            STATUS_YELLOW="${STATUS_YELLOW:-}"
-            STATUS_ORANGE="${STATUS_ORANGE:-}"
-            STATUS_RED="${STATUS_RED:-}"
-            # Nerd Font icons
-            DIRECTORY_ICON="${DIRECTORY_ICON:-}"
-            CONTEXT_ICON="${CONTEXT_ICON:-}"
-            GIT_ICON="${GIT_ICON:-}"
-            MODEL_ICON="${MODEL_ICON:-}"
-            COST_ICON="${COST_ICON:-}"
-            TIME_DATE_ICON="${TIME_DATE_ICON:-}"
-            TIME_CLOCK_ICON="${TIME_CLOCK_ICON:-}"
-            BATTERY_ICON="${BATTERY_ICON:-}"
-            CPU_ICON="${CPU_ICON:-}"
-            MEMORY_ICON="${MEMORY_ICON:-}"
-            NODE_ICON="${NODE_ICON:-}"
-            # Nerd Font progress bar
-            PROGRESS_BAR_FILLED="${PROGRESS_BAR_FILLED:-█}"
-            PROGRESS_BAR_EMPTY="${PROGRESS_BAR_EMPTY:-░}"
-            ;;
-
         *)
             # default - Standard emoji (no changes needed, uses config defaults)
             # Status indicators use standard colored circles
@@ -627,12 +705,18 @@ _theme_icon_var() {
         cpu) printf '%s\n' CPU_ICON ;;
         memory) printf '%s\n' MEMORY_ICON ;;
         node) printf '%s\n' NODE_ICON ;;
+        disk) printf '%s\n' DISK_ICON ;;
+        network) printf '%s\n' NETWORK_ICON ;;
+        docker) printf '%s\n' DOCKER_ICON ;;
+        sandbox) printf '%s\n' SANDBOX_ICON ;;
+        version) printf '%s\n' VERSION_ICON ;;
+        project) printf '%s\n' _THEME_PROJECT_ICON ;;
         *) return 1 ;;
     esac
 }
 
 # Glyph apply_theme would assign for one module when that icon variable is still unset.
-# The nerd theme's defaults are empty, so this prints nothing for it.
+# Prints nothing where the theme has no icon of its own.
 # Usage: theme_default_icon <module> [theme]
 theme_default_icon() {
     local module="$1"
@@ -646,7 +730,7 @@ theme_default_icon() {
         minimal|vibrant|nerd) [ "$icons" = "true" ] || theme=default ;;
     esac
     case "$theme" in
-        minimal|vibrant|monochrome)
+        minimal|vibrant|nerd|monochrome)
             # Derive the glyph from apply_theme itself so the preview cannot drift
             # from the real theme table. Only the theme's unset-variable fallback
             # is wanted here, so blank the variable in a subshell first.
@@ -658,9 +742,6 @@ theme_default_icon() {
                 apply_theme
                 eval "printf '%s\\n' \"\${$var-}\""
             )
-            ;;
-        nerd)
-            # Every nerd icon default is empty; only the status style is set.
             ;;
         *)
             if [ "$icons" = "false" ]; then
@@ -700,12 +781,27 @@ theme_status_glyph() {
         ascii) printf '%s\n' "[OK]" ;;
         dots) printf '%s\n' "●" ;;
         *)
-            case "$theme" in
-                minimal) printf '%s\n' "◦" ;;
-                vibrant) printf '%s\n' "💚" ;;
-                *) printf '%s\n' "🟢" ;;
-            esac
+            (
+                COLOR_THEME="$theme"
+                unset STATUS_GREEN
+                apply_theme
+                printf '%s\n' "$STATUS_GREEN"
+            )
             ;;
+    esac
+}
+
+# The sample progress bar the preview shows for the active theme.
+theme_sample_bar() {
+    case "${COLOR_THEME:-default}" in
+        minimal|vibrant|nerd)
+            (
+                apply_theme
+                full="${PROGRESS_BAR_FILLED:-█}" empty="${PROGRESS_BAR_EMPTY:-░}"
+                printf '%s\n' "$full$full$full$empty$empty"
+            )
+            ;;
+        *) printf '%s\n' "███░░" ;;
     esac
 }
 
@@ -841,8 +937,9 @@ get_icon() {
 }
 
 # A mark that is not a module icon. With USE_ICONS off, the glyph Cortado ships
-# takes its ASCII form; any other value is the user's own and is kept. The
-# packaged config sets the shipped glyphs, so a set value alone says nothing.
+# takes its ASCII form; any other value is the user's own and is kept. A copy of
+# an older packaged config sets the shipped glyphs, so a set value alone says
+# nothing.
 # Usage: ascii_glyph_reply <value> <shipped glyph> <ascii form>
 ascii_glyph_reply() {
     REPLY=$1
