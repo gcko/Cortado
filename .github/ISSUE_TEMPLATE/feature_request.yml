@@ -1,0 +1,31 @@
+name: Feature request
+description: Suggest a module, a setting or a behaviour.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please check the existing issues first. Describe the problem you want solved before the change you want.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem would this solve?
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What would you like Cortado to do?
+      description: For a module, say what it shows and where its data comes from.
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives you considered
+      description: Another setting, a custom module, or another tool that already does this.
+    validations:
+      required: false
