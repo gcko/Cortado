@@ -120,6 +120,12 @@ _installer_lib_missing() {
     _installer_lib_missing "$SCRIPT_DIR/lib/install-statusline.sh"
     return 1 2>/dev/null || exit 1
 }
+# Exits when run, returns when sourced (return fails outside a sourced file).
+# shellcheck source=lib/install-migration.sh disable=SC2317
+{ [ -r "$SCRIPT_DIR/lib/install-migration.sh" ] && . "$SCRIPT_DIR/lib/install-migration.sh"; } || {
+    _installer_lib_missing "$SCRIPT_DIR/lib/install-migration.sh"
+    return 1 2>/dev/null || exit 1
+}
 
 CLAUDE_DIR="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
 case "$CLAUDE_DIR" in
@@ -1023,27 +1029,6 @@ validate_config() {
     )
 
     return 0
-}
-
-# =============================================================================
-# MIGRATION FROM BARISTA
-# =============================================================================
-# Copy the user's Barista override (barista.conf) to cortado.conf so their settings
-# carry over. Never overwrites an existing cortado.conf and leaves the original in
-# place. Verify the original before copying it with permissions intact.
-# Prints the path it migrated, or nothing when there was nothing to do.
-migrate_legacy_user_config() {
-    local legacy="${1:-$LEGACY_USER_CONFIG}"
-    local target="${2:-$CLAUDE_DIR/cortado.conf}"
-    local REPLY
-    [[ -e "$legacy" || -L "$legacy" ]] || return 0
-    [[ -e "$target" || -L "$target" ]] && return 0
-    check_trusted_config "$legacy" || return 1
-    if ! copy_checked_legacy_config "$REPLY" "$target"; then
-        print_warning "Using legacy config in place at $legacy" >&2
-        return 0
-    fi
-    echo "$target"
 }
 
 # =============================================================================
