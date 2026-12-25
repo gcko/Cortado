@@ -22,9 +22,11 @@
 #   GIT_SHOW_BRANCH       - Show branch name (default: true)
 #   GIT_SHOW_STATUS       - Show status symbols (default: true)
 #   GIT_SHOW_FILE_COUNT    - Show modified file count (default: true)
-#   GIT_SYMBOL_MODIFIED    - Symbol for modified files (default: ●)
+#   GIT_SYMBOL_MODIFIED    - Symbol for modified files (default: ●; * with
+#                           USE_ICONS=false)
 #   GIT_SYMBOL_UNTRACKED  - Symbol for untracked files (default: +)
-#   GIT_SYMBOL_STAGED      - Symbol for staged files (default: ✓)
+#   GIT_SYMBOL_STAGED      - Symbol for staged files (default: ✓; S with
+#                           USE_ICONS=false)
 #   GIT_FILE_ICON          - Icon before file count (default: 📝)
 #   GIT_COMPACT            - Compact mode (default: false)
 #   GIT_CACHE_TTL          - Seconds to TTL-cache git subprocess output (default: 2).
@@ -73,9 +75,10 @@ module_git() {
     local show_branch="${GIT_SHOW_BRANCH:-true}"
     local show_status="${GIT_SHOW_STATUS:-true}"
     local show_count="${GIT_SHOW_FILE_COUNT:-true}"
-    local sym_modified="${GIT_SYMBOL_MODIFIED:-●}"
+    local sym_modified sym_staged
     local sym_untracked="${GIT_SYMBOL_UNTRACKED:-+}"
-    local sym_staged="${GIT_SYMBOL_STAGED:-✓}"
+    ascii_glyph_reply "${GIT_SYMBOL_MODIFIED:-●}" "●" "*"; sym_modified=$REPLY
+    ascii_glyph_reply "${GIT_SYMBOL_STAGED:-✓}" "✓" "S"; sym_staged=$REPLY
     local file_icon
     local compact="${GIT_COMPACT:-false}"
     local show_file_count=false

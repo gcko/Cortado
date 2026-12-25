@@ -20,8 +20,10 @@
 # =============================================================================
 # Configuration options:
 #   BATTERY_ICON              - Icon for battery (default: 🔋)
-#   BATTERY_SHOW_CHARGING     - Show charging indicator (default: true)
-#   BATTERY_CHARGING_ICON     - Icon when charging (default: ⚡)
+#   BATTERY_SHOW_CHARGING     - Show the plugged-in mark (default: true)
+#   BATTERY_CHARGING_ICON     - Mark while plugged in, whether or not the battery
+#                               is filling; never on battery power
+#                               (default: ⚡; AC with USE_ICONS=false)
 #   BATTERY_LOW_ICON          - Icon when low (default: 🪫)
 #   BATTERY_CRITICAL_ICON     - Icon when critical (default: 🔴)
 #   BATTERY_LOW_THRESHOLD     - Low battery threshold (default: 20)
@@ -32,7 +34,8 @@
 module_battery() {
     local icon="${BATTERY_ICON:-🔋}"
     local show_charging="${BATTERY_SHOW_CHARGING:-true}"
-    local charging_icon="${BATTERY_CHARGING_ICON:-⚡}"
+    local charging_icon
+    ascii_glyph_reply "${BATTERY_CHARGING_ICON:-⚡}" "⚡" "AC"; charging_icon=$REPLY
     local low_icon="${BATTERY_LOW_ICON:-🪫}"
     local critical_icon="${BATTERY_CRITICAL_ICON:-🔴}"
     # Thresholds may come from an untrusted project .cortado.conf and feed the integer
@@ -63,10 +66,11 @@ module_battery() {
     fi
     local display_icon="$REPLY"
 
-    # Check if charging
+    # The mark means "plugged in". The power source line says so; the state
+    # words do not, since "discharging" contains "charging" (#160).
     local charging=""
     if [ "$show_charging" = "true" ]; then
-        if [[ "$batt_info" == *'AC Power'* || "$batt_info" == *charging* ]]; then
+        if [[ "$batt_info" == *'AC Power'* ]]; then
             charging=" $charging_icon"
         fi
     fi

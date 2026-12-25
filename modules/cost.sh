@@ -21,7 +21,7 @@
 #   COST_ICON           - Icon before cost (default: 💰)
 #   COST_SHOW_BURN_RATE - Show burn rate $/hour (default: true)
 #   COST_SHOW_TPM       - Show tokens per minute (default: true)
-#   COST_TPM_ICON       - Icon for TPM (default: ⚡)
+#   COST_TPM_ICON       - Icon for TPM (default: ⚡; none with USE_ICONS=false)
 #   COST_DECIMAL_PLACES - Decimal places for cost (default: 2)
 #   COST_COMPACT        - Compact mode (default: false)
 #   COST_MINIMUM_DISPLAY - Hide if below this amount (default: 0.01)
@@ -35,7 +35,8 @@ module_cost() {
 
     local show_burn="${COST_SHOW_BURN_RATE:-true}"
     local show_tpm="${COST_SHOW_TPM:-true}"
-    local tpm_icon="${COST_TPM_ICON:-⚡}"
+    local tpm_icon
+    ascii_glyph_reply "${COST_TPM_ICON:-⚡}" "⚡" ""; tpm_icon=$REPLY
     local compact="${COST_COMPACT:-false}"
     local min_display="${COST_MINIMUM_DISPLAY:-0.01}"
     [[ "$min_display" =~ ^[0-9]+(\.[0-9]+)?$ ]] || min_display=0.01

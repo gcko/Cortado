@@ -22,7 +22,8 @@
 #   MODEL_COMPACT           - Use abbreviated model names (default: false)
 #   MODEL_STYLE             - "model", "style", "both" (default: both)
 #   MODEL_SHOW_THINKING     - Show thinking state / reasoning effort (default: false)
-#   MODEL_THINKING_ICON     - Icon before thinking segment (default: ✦)
+#   MODEL_THINKING_ICON     - Icon before thinking segment (default: ✦; THINK:
+#                             with USE_ICONS=false)
 # =============================================================================
 
 # Return the optional thinking segment from the parsed payload.
@@ -33,7 +34,11 @@ model_thinking_segment_reply() {
     local thinking_state="${CTX_THINKING:-}" effort="${CTX_EFFORT:-}"
     local text=""
     if [ -n "$thinking_state" ] && [ -n "$effort" ]; then
-        text="On · $effort"
+        if [ "${USE_ICONS:-true}" = "true" ]; then
+            text="On · $effort"
+        else
+            text="On ($effort)"
+        fi
     elif [ -n "$thinking_state" ]; then
         text="On"
     elif [ -n "$effort" ]; then
@@ -42,7 +47,7 @@ model_thinking_segment_reply() {
         return 0
     fi
 
-    get_icon_reply "${MODEL_THINKING_ICON:-✦}" ""
+    get_icon_reply "${MODEL_THINKING_ICON:-✦}" "THINK:"
     REPLY="${REPLY:+$REPLY }$text"
 }
 

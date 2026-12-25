@@ -35,8 +35,8 @@
 #   PROJECT_STYLE           - "icon", "text", "both" (default: both)
 #   PROJECT_SHOW_DEV_SERVER - Show dev server indicator (default: true)
 #   PROJECT_SHOW_BUILD      - Show build indicator (default: true)
-#   PROJECT_DEV_ICON        - Dev server icon (default: 🚀)
-#   PROJECT_BUILD_ICON      - Build icon (default: 🔨)
+#   PROJECT_DEV_ICON        - Dev server icon (default: 🚀; (dev) with USE_ICONS=false)
+#   PROJECT_BUILD_ICON      - Build icon (default: 🔨; (build) with USE_ICONS=false)
 #   PROJECT_ICON_*          - Custom icons for each project type
 # =============================================================================
 
@@ -99,8 +99,9 @@ module_project() {
     local result=""
     local show_dev="${PROJECT_SHOW_DEV_SERVER:-true}"
     local show_build="${PROJECT_SHOW_BUILD:-true}"
-    local dev_icon="${PROJECT_DEV_ICON:-🚀}"
-    local build_icon="${PROJECT_BUILD_ICON:-🔨}"
+    local dev_icon build_icon
+    ascii_glyph_reply "${PROJECT_DEV_ICON:-🚀}" "🚀" "(dev)"; dev_icon=$REPLY
+    ascii_glyph_reply "${PROJECT_BUILD_ICON:-🔨}" "🔨" "(build)"; build_icon=$REPLY
 
     # Detect project type
     if [ -f "$current_dir/package.json" ]; then

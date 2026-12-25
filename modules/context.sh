@@ -26,7 +26,8 @@
 #   CONTEXT_SHOW_PERCENTAGE     - Show percentage (default: true)
 #   CONTEXT_SHOW_STATUS         - Show status indicator (default: true)
 #   CONTEXT_SHOW_TOKENS_REMAINING - Show tokens until compact (default: true)
-#   CONTEXT_COMPACT_ICON        - Icon for compact indicator (default: ⚡)
+#   CONTEXT_COMPACT_ICON        - Icon for compact indicator (default: ⚡;
+#                                 "compact" with USE_ICONS=false)
 #   CONTEXT_WARNING_THRESHOLD   - Yellow warning at % (default: 60)
 #   CONTEXT_CRITICAL_THRESHOLD  - Red warning at % (default: 75)
 #   CONTEXT_COMPACT_THRESHOLD   - Auto-compact at % (default: 80)
@@ -44,7 +45,9 @@ module_context() {
     local show_pct="${CONTEXT_SHOW_PERCENTAGE:-true}"
     local show_status="${CONTEXT_SHOW_STATUS:-true}"
     local show_tokens="${CONTEXT_SHOW_TOKENS_REMAINING:-true}"
-    local compact_icon="${CONTEXT_COMPACT_ICON:-⚡}"
+    local compact_icon arrow
+    ascii_glyph_reply "${CONTEXT_COMPACT_ICON:-⚡}" "⚡" "compact"; compact_icon=$REPLY
+    ascii_glyph_reply "→" "→" "->"; arrow=$REPLY
     local warn_thresh crit_thresh compact_thresh
     safe_int_reply "${CONTEXT_WARNING_THRESHOLD:-60}" 60; warn_thresh=$REPLY
     safe_int_reply "${CONTEXT_CRITICAL_THRESHOLD:-75}" 75; crit_thresh=$REPLY
@@ -89,7 +92,7 @@ module_context() {
     fi
     if [ -n "$tokens_until_compact" ]; then
         format_number_reply "$tokens_until_compact"
-        result="$result (${REPLY}→${compact_icon})"
+        result="$result (${REPLY}${arrow}${compact_icon})"
     fi
 
     echo "$result"

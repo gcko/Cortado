@@ -500,6 +500,11 @@ cache_clear() {
 apply_theme() {
     local theme="${COLOR_THEME:-default}"
 
+    # ASCII mode looks the same under every theme that draws glyphs.
+    case "$theme" in
+        minimal|vibrant|nerd) [ "${USE_ICONS:-true}" = "true" ] || theme=default ;;
+    esac
+
     case "$theme" in
         minimal)
             # Subtle, understated - simple geometric shapes
@@ -632,6 +637,14 @@ _theme_icon_var() {
 theme_default_icon() {
     local module="$1"
     local theme="${2:-${COLOR_THEME:-default}}"
+    local icons="${USE_ICONS:-true}"
+    if [ "${USE_EMOJI:-true}" = "false" ]; then
+        icons="false"
+    fi
+    # As in apply_theme: with icons off these themes print the default labels.
+    case "$theme" in
+        minimal|vibrant|nerd) [ "$icons" = "true" ] || theme=default ;;
+    esac
     case "$theme" in
         minimal|vibrant|monochrome)
             # Derive the glyph from apply_theme itself so the preview cannot drift
@@ -650,10 +663,6 @@ theme_default_icon() {
             # Every nerd icon default is empty; only the status style is set.
             ;;
         *)
-            local icons="${USE_ICONS:-true}"
-            if [ "${USE_EMOJI:-true}" = "false" ]; then
-                icons="false"
-            fi
             if [ "$icons" = "false" ]; then
                 case "$module" in
                     directory) printf '%s\n' "DIR:" ;;
@@ -680,11 +689,11 @@ theme_default_icon() {
 }
 
 # Status glyph the preview should show for the active theme and STATUS_STYLE.
-# Monochrome forces the ASCII mark even when STATUS_STYLE is still emoji.
+# Monochrome and USE_ICONS=false show the ASCII mark whatever STATUS_STYLE says.
 theme_status_glyph() {
     local theme="${1:-${COLOR_THEME:-default}}"
     local style="${STATUS_STYLE:-emoji}"
-    if [ "$theme" = "monochrome" ]; then
+    if [ "$theme" = "monochrome" ] || [ "${USE_ICONS:-true}" != "true" ]; then
         style="ascii"
     fi
     case "$style" in
@@ -714,23 +723,33 @@ _status_style_reply() {
     local yellow="${STATUS_YELLOW:-🟡}"
     local orange="${STATUS_ORANGE:-🟠}"
     local red="${STATUS_RED:-🔴}"
+    local ok="[OK]" caution="[WARN]" high="[HIGH]" critical="[CRIT]"
+    [ "$levels" -ge 4 ] 2>/dev/null && caution="[MED]"
 
-    case "${STATUS_STYLE:-emoji}" in
+    local style="${STATUS_STYLE:-emoji}"
+    # No dot is ASCII, so ASCII mode names the levels instead.
+    if [ "${USE_ICONS:-true}" != "true" ] && [ "$style" = "dots" ]; then
+        style=ascii
+    fi
+
+    case "$style" in
         ascii)
-            green="[OK]"
-            if [ "$levels" -ge 4 ] 2>/dev/null; then
-                yellow="[MED]"
-            else
-                yellow="[WARN]"
-            fi
-            orange="[HIGH]"
-            red="[CRIT]"
+            green=$ok
+            yellow=$caution
+            orange=$high
+            red=$critical
             ;;
         dots)
             green="●"
             yellow="●"
             orange="●"
             red="●"
+            ;;
+        *)
+            ascii_glyph_reply "$green" "🟢" "$ok"; green=$REPLY
+            ascii_glyph_reply "$yellow" "🟡" "$caution"; yellow=$REPLY
+            ascii_glyph_reply "$orange" "🟠" "$high"; orange=$REPLY
+            ascii_glyph_reply "$red" "🔴" "$critical"; red=$REPLY
             ;;
     esac
 
@@ -819,6 +838,17 @@ get_icon_reply() {
 get_icon() {
     get_icon_reply "$@"
     echo "$REPLY"
+}
+
+# A mark that is not a module icon. With USE_ICONS off, the glyph Cortado ships
+# takes its ASCII form; any other value is the user's own and is kept. The
+# packaged config sets the shipped glyphs, so a set value alone says nothing.
+# Usage: ascii_glyph_reply <value> <shipped glyph> <ascii form>
+ascii_glyph_reply() {
+    REPLY=$1
+    if [ "${USE_ICONS:-true}" != "true" ] && [ "$1" = "$2" ]; then
+        REPLY=$3
+    fi
 }
 
 # =============================================================================

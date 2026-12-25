@@ -99,6 +99,7 @@ Cortado/
 - **Safe number handling**: `safe_int()`, `safe_divide()`, `safe_percent()`
 - **Status indicators**: `get_status()` (3-level), `get_status_4level()` (4-level for rate limits)
 - **Icon handling**: `get_icon()` respects `USE_ICONS` setting
+- **ASCII mode**: with `USE_ICONS=false` or the monochrome theme, Cortado prints only ASCII of its own, apart from the progress bar. Use `ascii_glyph_reply` for a glyph that is not a leading icon. `tests/test_ascii_mode.sh` renders every module's states and fails until a new module lists its own
 - **Progress bar**: `progress_bar()` generates visual bars
 - **Payload parsing**: `main` parses the statusline payload once (`modules/payload.sh`, a single `jq` call) into read-only `CTX_*` variables that input modules read, with missing and null kept distinct from 0. Quota cache, credential and API reads share that one `jq` process. `json_get()` and `json_get_int()` remain for standalone use.
 - **REPLY helpers**: `get_status`, `progress_bar` and the `safe_*` helpers set `REPLY` instead of being called through `$(...)`.
