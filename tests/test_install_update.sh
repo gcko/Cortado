@@ -207,7 +207,7 @@ source_partial() {
         "$partial_source/install.sh" 2>&1
 }
 
-for missing in semver.sh config-permissions.sh config-data.sh module-registry.sh; do
+for missing in semver.sh config-permissions.sh config-data.sh module-registry.sh platform.sh; do
     rm -rf "${partial_source:?}/lib"
     mkdir "$partial_source/lib"
     cp "$REPO_ROOT/lib/"*.sh "$partial_source/lib/"

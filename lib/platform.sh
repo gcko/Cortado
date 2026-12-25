@@ -9,6 +9,9 @@
 #
 # The stat helpers below follow the host's real userland, not a forced
 # CORTADO_OS, so forcing a platform never breaks file metadata reads.
+#
+# The PATH helpers at the end answer what the user's login shell would find.
+# The installer and `cortado doctor` share them, so their advice agrees.
 # =============================================================================
 
 # cortado_os_from_triple <host triple> - REPLY is darwin, linux or empty.
