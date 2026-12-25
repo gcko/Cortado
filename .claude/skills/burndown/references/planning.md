@@ -110,7 +110,7 @@ recommend the step up.
 or independent, base), the repairs, the issues left out and why, the order, the estimate, and the
 model and effort per stage with what each recommendation rests on. With `--plan`, stop here.
 Otherwise wait for the caller's yes, unless they passed `--merge`, and for the model answers. Then
-do the repairs, reading each write back.
+do the repairs, reading each write back, and start the [sidecar](sidecar.md#start-it-orchestrator).
 
 ## 3. Understand each issue in the group
 

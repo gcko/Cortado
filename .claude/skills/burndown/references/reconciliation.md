@@ -12,7 +12,7 @@ on its findings or ruling, as the planning rules allow.
 
 Tear down what the landing finished, scoped to what this run started: its worktrees (before their
 branches), tmux sessions, processes and subagents. Keep a stack's worktree until the whole stack has
-merged. The [cleanup pass](cleanup.md) owns how.
+merged. The [cleanup pass](cleanup.md) owns how. Append `landed #N` to the sidecar's `events.log`.
 
 Then refetch the scope (issues move outside this session), recompute the plan, and continue. A
 changed plan needs approval as the Invocation section sets out.
@@ -36,6 +36,8 @@ container's acceptance is met. A planned issue list that is all closed while a f
 open is not complete; see [What "burned down" means](../SKILL.md#what-burned-down-means). Use the
 adapter's **Finish** section to reconcile or close the container. Closed children alone do not prove
 that a parent's promised behaviour shipped.
+
+Then [collect the sidecar's report](sidecar.md#collect-it-orchestrator), before the cleanup pass.
 
 For a multi-issue scope, check that every landing ran `sync-docs`; if one did not, run it once from
 `main` over the merged range as its own docs pull request. Report the issue count, pull request

@@ -20,6 +20,7 @@ ref       <backup or temporary ref>
 tmux      <session name>            <what runs in it>
 pid       <pid>                     <command>  <how it stops>
 monitor   <task id>                 <what it watches>
+agent     <agent id>                <what it does>  <how it stops>
 sandbox   <path>                    <CLAUDE_CONFIG_DIR for a render or live session>
 ```
 
@@ -80,7 +81,7 @@ A candidate passes only if every check holds. Anything that fails is reported, n
 Ask once, with every category that has candidates, after this run's own teardown. In Claude Code use
 one structured question per category with the census numbers in the question and the recommendation
 first; elsewhere one plain-text block with the same options. A category with no candidates is
-reported, not asked.
+reported, not asked. The sidecar's question about which issues to file goes in the same batch, first.
 
 | Category | Options |
 |---|---|

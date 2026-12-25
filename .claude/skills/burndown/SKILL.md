@@ -58,6 +58,7 @@ burndown "v2.1 statusline accuracy" --delegate
 | An approved group is ready to build | [Delivery, steps 4-5](references/delivery.md) | TDD, render walks, reviews, stacks, the local gate, merges, parallel work |
 | After each landing and at closeout | [Reconciliation, steps 6-7](references/reconciliation.md) | Receipts, discoveries, replanning, completion |
 | Run start (the ledger), closeout, and any stop | [Cleanup pass](references/cleanup.md) | The run ledger, this run's teardown, the census of older leftovers, the cleanup questions |
+| After plan approval, closeout, and any stop | [Sidecar](references/sidecar.md) | The background agent that watches the run, its report, and the skill issues it suggests |
 | `--delegate`, from planning on | [Delegation mode](references/delegation.md) | Who runs each stage, live model choice, Codex and AGY dispatch mechanics |
 
 Do not preload all references. "Milestone" in the shared stages means the selected scope, including
@@ -81,8 +82,9 @@ and the report says it moved.
 Plan approval authorizes its merges, listed repairs and planned issue corrections. Approval and
 `--merge` also cover discoveries caused by this work within the estimate, a small fix riding an
 open layer, and issues moving later because of blockers. New product scope, a changed review tier
-or a reordered stack needs fresh approval. Neither approval nor `--merge` answers a decision issue
-or authorizes committing or pushing to another author's pull request branch.
+or a reordered stack needs fresh approval. Neither approval nor `--merge` answers a decision issue,
+authorizes filing the sidecar's suggested issues, or authorizes committing or pushing to another
+author's pull request branch.
 
 During execution, file a missing decision as an issue in the scope, link it as a native blocker of
 the issues it affects, and recommend an answer before stopping for the owner's ruling. Under
@@ -93,7 +95,8 @@ passed locally, the plan changes beyond its authorization, a chosen stage model 
 or the run exceeds its estimate by half.
 
 On stopping, report written tracker and git changes and every branch, worktree, stack, pull
-request, tmux session, process and subagent this run started, then run the
+request, tmux session, process and subagent this run started, collect the
+[sidecar's report](references/sidecar.md#collect-it-orchestrator), then run the
 [cleanup pass](references/cleanup.md) on what it no longer needs. Between landings, report
 current-head check results, read-back issue states, receipts and live background work. Stop before
 an operation whose required capability is missing.

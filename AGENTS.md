@@ -331,7 +331,7 @@ Development skills live in `.claude/skills/` (canonical). Each `.agents/skills/<
 
 | Skill | Use it to |
 |---|---|
-| `burndown` | Plan, build, review and land a GitHub issue, issue list, parent tree or milestone |
+| `burndown` | Plan, build, review and land a GitHub issue, issue list, parent tree or milestone, with a sidecar that suggests issues to improve the skill |
 | `cortado-release` | Choose the next version from what changed, cut the release and confirm it landed |
 | `sync-docs` | Reconcile README, AGENTS.md and `cortado.conf` comments with the code before a pull request |
 | `sync-project` | Keep GitHub milestone descriptions and issue bodies lean and current |

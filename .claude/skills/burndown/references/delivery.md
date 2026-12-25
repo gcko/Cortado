@@ -102,7 +102,8 @@ every one.
   produced work before calling it running.
 - Give every agent a time limit when you dispatch it, about twice what that stage usually takes,
   and stop it when the limit passes. Where the dispatch takes no timeout (the Claude Code `Agent`
-  tool does not), arm a wake-up at dispatch, such as a `Monitor` or a scheduled check.
+  tool does not), arm a wake-up at dispatch, such as a `Monitor` or a scheduled check. The
+  [sidecar](sidecar.md) is the exception: it runs as long as the burndown does and has its own limits.
 - Use unnamed agents for one-shot work (a lens, an arbiter, a deep dive), and stop each one once it
   has delivered. Keep a builder that handed back until its layer needs no further round, so a
   correction round can resume it with its context.

@@ -18,6 +18,7 @@ AGY carry the deep dives, builds, lenses and arbiter.
 | Step 4.1, 4.2, 4.5: tests, code, `sync-docs`, fix rounds | Codex | Long agentic edits with a test loop. |
 | Step 4.4 lenses | Mixed: Codex and AGY | Two model families find different defects. |
 | Step 4.4 arbiter | Codex | It reproduces findings, so it needs a working shell. |
+| The [sidecar](sidecar.md) | A subagent of the session | It reads the session's transcript, which Codex and AGY cannot see. |
 | Small inline fixes (a few lines and a test) | Orchestrator | Faster than a fresh delegated run. |
 
 The orchestrator reads every hand-back, every lens report and the arbiter's verdict before acting on
