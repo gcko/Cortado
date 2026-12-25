@@ -18,6 +18,7 @@ AGY carry the deep dives, builds, lenses and arbiter.
 | Step 4.1, 4.2, 4.5: tests, code, `sync-docs`, fix rounds | Codex | Long agentic edits with a test loop. |
 | Step 4.4 lenses | Mixed: Codex and AGY | Two model families find different defects. |
 | Step 4.4 arbiter | Codex | It reproduces findings, so it needs a working shell. |
+| The [sidecar](sidecar.md) | A subagent of the session | It reads the session's transcript, which Codex and AGY cannot see. |
 | Small inline fixes (a few lines and a test) | Orchestrator | Faster than a fresh delegated run. |
 
 The orchestrator reads every hand-back, every lens report and the arbiter's verdict before acting on
@@ -60,18 +61,19 @@ planning reference says, naming the exact slugs and efforts, with the recommenda
 
 - **Close stdin.** `codex exec` prints `Reading additional input from stdin...` and waits for EOF
   when stdin is an open pipe. Always end the command with `< /dev/null`.
-- **Bound every run.** macOS has no `timeout`: wrap each call in
-  `perl -e 'alarm shift; exec @ARGV' <seconds> ...`, about twice the stage's usual time, and run it
-  in the background so its exit wakes the orchestrator.
+- **Start every run through [load control](load.md#start-a-job)**, as a background task. It admits or
+  queues the run, caps its time at `--minutes`, and ends everything the run started.
 - **Sandbox.** Cortado's suites need no network and no loopback port; they write only to `mktemp`
   directories. Start builders with `--sandbox workspace-write` and `-C <worktree>`. Fall back to
   `--sandbox danger-full-access` only if a suite fails on a sandbox denial, and then only inside the
   builder's own worktree, never the main checkout.
-- **Codex command shape.**
-  `codex exec -m <slug> -c model_reasoning_effort=<level> --sandbox workspace-write -C <worktree> -o <handback.md> "$(cat <prompt.md>)" < /dev/null > <log> 2>&1`.
+- **Codex command shape.** `$L` is defined in [load control](load.md). `run` closes stdin and writes
+  the output to `--log`:
+  `$L run --wait --name <job> --kind build --minutes <cap> --cwd <worktree> --log <log> -- codex exec -m <slug> -c model_reasoning_effort=<level> --sandbox workspace-write -C <worktree> -o <handback.md> "$(cat <prompt.md>)"`.
   `-o` writes the final message, which is the hand-back the orchestrator reads.
-- **AGY command shape.** `-p` consumes the very next token, so put the prompt straight after it:
-  `cd <worktree> && agy --model <variant> --dangerously-skip-permissions -p "$(cat <prompt.md>)" > <report.md>`.
+- **AGY command shape.** `-p` consumes the very next token, so put the prompt straight after it. The
+  report is its output, so `--log` is the report file:
+  `$L run --wait --name <job> --kind lens-agy --minutes <cap> --cwd <worktree> --log <report.md> -- agy --model <variant> --dangerously-skip-permissions -p "$(cat <prompt.md>)"`.
   `agy -p --model X ...` makes `--model` the prompt.
 - **No tracker, no Claude skills.** Neither CLI has this session's skills. Paste the issue's user
   value, evidence, scope and acceptance criteria into the prompt, plus the container's `Read before
@@ -81,9 +83,14 @@ planning reference says, naming the exact slugs and efforts, with the recommenda
 - **One prompt preamble, one task file per layer.** The preamble carries the repository rules a
   builder needs: read `AGENTS.md`; write the deep dive to a named analysis file first; failing test
   first; render in a sandbox `CLAUDE_CONFIG_DIR`, never the real `~/.claude`; run the Pre-PR Checks
-  from `AGENTS.md`; commit, but no push, no pull request, no rebase; never touch `VERSION`; the
+  from `AGENTS.md`, with every full suite through the [suite lock](load.md#run-a-suite); leave every change uncommitted in the worktree, new files included, and list them
+  in the hand-back; no push, no pull request, no rebase; never touch `VERSION`; the
   contention list from **AGENTS.md, "Parallel Work"**. The task file carries the issue text and the
   layer's contract notes. Namespace every scratch file per layer.
+- **The orchestrator commits.** `workspace-write` blocks the git directory of a linked worktree, so a
+  builder's `git commit` fails there. On hand-back, compare `git status` with the listed files, commit
+  with the task's message, then [open the draft](delivery.md#4-build-a-layer). Commit a fix round the
+  same way and push it to the draft.
 - **Reviewers get detached checkouts.** Create one detached worktree per lens at the reviewed head,
   forbid tracked edits, and give each a probe directory outside the repository for its scripts. A
   lens must reproduce before it reports, with a render or a test, and mutation-test the new guards.
@@ -96,9 +103,9 @@ planning reference says, naming the exact slugs and efforts, with the recommenda
 
 ## Keep the wall clock down
 
-- **Build the next layer as soon as the lower layer hands back.** Stack the new worktree on the lower
-  builder's commit, and restack it when the fix rounds land. Tell the upper builder which config keys
-  and output formats are frozen.
+- **Build the next layer as soon as the lower layer hands back.** Stack the new worktree on the commit
+  you made from the lower hand-back, and restack it when the fix rounds land. Tell the upper builder
+  which config keys and output formats are frozen.
 - **Review a stacked layer on its own diff** (`git diff <lower head>..HEAD`) while the lower layer is
   in its fix round.
 - **Run fix rounds in parallel across layers** when they touch disjoint files. Tell each builder what

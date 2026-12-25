@@ -20,10 +20,11 @@ ref       <backup or temporary ref>
 tmux      <session name>            <what runs in it>
 pid       <pid>                     <command>  <how it stops>
 monitor   <task id>                 <what it watches>
+agent     <agent id>                <what it does>  <how it stops>
 sandbox   <path>                    <CLAUDE_CONFIG_DIR for a render or live session>
 ```
 
-Record a delegated Codex or AGY run by the pid its wrapper prints, a `nohup` job by `$!`, and a live
+A job started through [load control](load.md) is already recorded there. Record a `nohup` job by `$!`, and a live
 session by its tmux session name. The ledger is what makes "this run started it" a fact rather than
 a guess from a name.
 
@@ -36,6 +37,8 @@ already owns this, scoped to the ledger. Keep a stack's worktrees until the whol
   ledger pid with `kill -TERM`, then confirm with `kill -0` that it is gone. A `claude` process can
   take a few seconds to exit after its tmux session is killed, so check again by name
   (`pgrep -fl <pattern>`) before treating it as a survivor. Stop a monitor with its task stop.
+- **Load control.** `load.py stop --all`, then `load.py unwatch` ([how](load.md#stop)). Then run the
+  [sweep](#sweep-a-worktree) on each ledger worktree before removing it.
 - **Worktrees, then branches.** Remove each ledger worktree whose tracked tree is clean
   (`git worktree remove <path>`). Then delete its branch only when `gh pr view <branch> --json
   state` says `MERGED`: a squash merge leaves the branch's commits off `main`, so `git branch -d`
@@ -45,6 +48,22 @@ already owns this, scoped to the ledger. Keep a stack's worktrees until the whol
   under it.
 - **Then** `git worktree prune`, and `gh stack sync --prune` from a stack worktree before removing
   it.
+
+### Sweep a worktree
+
+`load.py stop` and the time cap end everything still linked to a job. A process whose parent had
+already exited is not linked, so list what still has its working directory in the worktree
+(`<worktree>` is the absolute path, symlinks resolved):
+
+```bash
+lsof -w -d cwd -Fpn | awk -v w="<worktree>" '/^p/{p=substr($0,2)}
+  /^n/{d=substr($0,2); if (d==w || index(d,w"/")==1) print p}' |
+  while read -r p; do ps -o pid=,ppid=,etime=,command= -p "$p" | cut -c1-160; done
+```
+
+Run it from outside the worktree, or it lists your own shell. Read the list: leave this session's own
+`claude` process and any session the owner opened there. `kill -TERM` the rest, run it again, and
+`kill -KILL` only what a TERM did not stop.
 
 ## 2. Census what else is left
 
@@ -80,7 +99,7 @@ A candidate passes only if every check holds. Anything that fails is reported, n
 Ask once, with every category that has candidates, after this run's own teardown. In Claude Code use
 one structured question per category with the census numbers in the question and the recommendation
 first; elsewhere one plain-text block with the same options. A category with no candidates is
-reported, not asked.
+reported, not asked. The sidecar's question about which issues to file goes in the same batch, first.
 
 | Category | Options |
 |---|---|
@@ -104,5 +123,6 @@ the process check once more, and quote what remains.
 
 - Write the ledger line when you create the thing, not at the end.
 - Give every reviewer worktree a run-specific prefix and remove it as soon as its verdict is read.
-- Bound every delegated or background job (`perl -e 'alarm shift; exec @ARGV' <seconds> ...` on
-  macOS, which has no `timeout`) so a hung one ends on its own.
+- Bound every delegated or background job so a hung one ends on its own: `load.py run` does it for a
+  job, and `/bin/bash <repo>/.claude/skills/burndown/scripts/capped.sh <seconds> <command>` for
+  anything else.

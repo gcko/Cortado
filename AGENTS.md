@@ -215,6 +215,7 @@ A check that fails intermittently goes into `tests/flaky.txt` and is turned off 
 /bin/bash tests/test_config_data.sh     # the KEY=VALUE parser, typed keys, Bash opt-in, --migrate --dry-run
 /bin/bash tests/test_install_update.sh  # installer update flags, runtime copy, migration
 /bin/bash tests/test_doctor.sh          # cortado doctor: each check broken on purpose, read-only, no network
+/bin/bash tests/test_burndown_load.sh   # the burndown skill's load control, with faked machine readings
 /bin/bash tests/run-suites.sh           # all suites in parallel, or the suites named as arguments
 /bin/bash tests/run-jq-variants.sh      # all suites with Homebrew jq, then the JSON suites with Apple jq on macOS
 /bin/bash tests/render_timing.sh        # p50 and p95 for default renders with fresh caches, then while a weather request hangs
@@ -331,7 +332,7 @@ Development skills live in `.claude/skills/` (canonical). Each `.agents/skills/<
 
 | Skill | Use it to |
 |---|---|
-| `burndown` | Plan, build, review and land a GitHub issue, issue list, parent tree or milestone |
+| `burndown` | Plan, build, review and land a GitHub issue, issue list, parent tree or milestone, with a sidecar that suggests issues to improve the skill |
 | `cortado-release` | Choose the next version from what changed, cut the release and confirm it landed |
 | `sync-docs` | Reconcile README, AGENTS.md and `cortado.conf` comments with the code before a pull request |
 | `sync-project` | Keep GitHub milestone descriptions and issue bodies lean and current |
