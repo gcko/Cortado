@@ -21,11 +21,24 @@
 #   DIRECTORY_MAX_LENGTH    - Max length before truncation (default: 20, 0=no limit)
 # =============================================================================
 
+# Set REPLY to the last part of a path, as $(basename) did: without trailing
+# slashes, "/" for a path of slashes, and without trailing newlines.
+_directory_name_reply() {
+    local path="$1" LC_ALL=C
+    while [[ "$path" == *?/ ]]; do path=${path%/}; done
+    [ "$path" = / ] || path=${path##*/}
+    while [[ "$path" == *$'\n' ]]; do path=${path%$'\n'}; done
+    REPLY=$path
+}
+
 module_directory() {
     local current_dir="$1"
     # The icon and the space after it, or nothing for a theme without icons.
     local icon="${DIRECTORY_ICON:-${_THEME_NO_ICON-📁}}"
-    [ -z "$icon" ] || icon="$(get_icon "$icon" "DIR:") "
+    if [ -n "$icon" ]; then
+        get_icon_reply "$icon" "DIR:"; echo_reply
+        icon="$REPLY "
+    fi
     local style="${DIRECTORY_STYLE:-icon}"
     local show_full="${DIRECTORY_SHOW_FULL_PATH:-false}"
     local max_len="${DIRECTORY_MAX_LENGTH:-20}"
@@ -35,16 +48,16 @@ module_directory() {
     if [ "$show_full" = "true" ]; then
         dir_name="$current_dir"
     elif [ -n "$current_dir" ]; then
-        case "$current_dir" in
-            -*) current_dir="./$current_dir" ;;
-        esac
-        dir_name=$(basename "$current_dir" 2>/dev/null) || dir_name=""
+        _directory_name_reply "$current_dir"
+        dir_name=$REPLY
     fi
 
     # Truncate if needed
     dir_name="${dir_name:-}"
     if [ -n "$dir_name" ]; then
-        dir_name=$(truncate_string "$dir_name" "$max_len")
+        REPLY=
+        truncate_string_reply "$dir_name" "$max_len"; echo_reply
+        dir_name=$REPLY
     else
         dir_name="--"
         # Without an icon, a bare "--" would not say what is missing.
