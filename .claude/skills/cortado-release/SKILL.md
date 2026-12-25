@@ -12,15 +12,18 @@ Invoke `cortado-release` with no argument to analyse and propose a version. Pass
 (`2.1.0`) to propose that one instead; the analysis still runs, so a disagreement is visible rather
 than silent. Pass `--dry-run` to analyse, print the proposal and stop.
 
-GitHub Actions checks release pull requests and pushes to `main`. This skill edits the version in
-a release pull request, publishes the tag and GitHub Release, and checks the result. Follow the
-"Versioning and Releases" contract in `AGENTS.md`.
+The work is split. This skill lands the version bump, checks the draft and creates the tag with the
+owner's `gh` login. [`release.yml`](../../../.github/workflows/release.yml) builds and signs the
+files, drafts the GitHub Release and, once the tag exists, publishes it. Its logic is in
+`.github/scripts/release.sh`. The workflow never creates a tag, so nothing is published until the
+owner's tag says so. Follow the "Versioning and Releases" contract in `AGENTS.md`.
 
 ## Prerequisites
 
 - A checkout of `gcko/Cortado` with `origin` pointing at it, push access, and `gh` authenticated.
 - `shellcheck`, `jq` and `bash` for the Pre-PR Checks.
-- `shasum` or `sha256sum` to create the release checksum.
+- `shasum` or `sha256sum`, and `unzip`, to rebuild the release files and compare them.
+- An admin login in `gh`: only repository admins may create `v*` tags.
 - For the announcement only: a channel the owner names, a way to post to it, and the
   `humanizer:humanizer` skill. All optional. Missing them costs the announcement and nothing else.
 
@@ -51,7 +54,8 @@ zero commits, empty diffs, exit 0, exactly like a release with nothing in it.
 - **The tree is clean and `main` is current.** The release is cut from `origin/main`.
 - **`VERSION` equals `$LAST` without its `v`.** If it does not, a previous release is half
   finished: the bump merged but the Release was never published, or the reverse. Finish that one
-  (step 6 on the existing number) before starting another. With no tag on `origin`, this is the
+  (step 6 on the existing number, or [If the workflow fails](#if-the-workflow-fails)) before
+  starting another. With no tag on `origin`, this is the
   first release; see [The first release](#the-first-release).
 - **The version literals agree.** `VERSION`, the README badge, the README "What's New" heading, the
   README footer, the newest `CHANGELOG.md` entry and the assertion in `tests/test_config_cli.sh` name
@@ -162,8 +166,10 @@ The proposal carries:
    git ls-remote --tags origin "refs/tags/v$VERSION"   # must print nothing
    gh release view "v$VERSION" -R gcko/Cortado         # must fail: release not found
    ```
-7. The draft release note (step 6.5's shape), so the owner approves text they have read.
-8. The question: cut it, and separately, should it be announced afterwards, and where?
+7. The draft release note (step 6.5's shape), so the owner approves text they have read. It becomes
+   the `CHANGELOG.md` section, and the workflow publishes that section as the note.
+8. The question: cut it, and separately, should it be announced afterwards, and where? Say that a yes
+   covers the merge, and the tag once the draft passes the checks in step 6.
 
 ## 5. Land the version bump
 
@@ -178,75 +184,92 @@ sed -i '' "s/\"$PREV\" \"\$ver\"/\"$VERSION\" \"\$ver\"/" tests/test_config_cli.
 ```
 
 `sed -i ''` is the macOS form; on Linux drop the `''`. Then write the release history. Add a
-`## $VERSION` section to `CHANGELOG.md`, above the newest entry, with the release note's claims. In
-the README, replace the `## What's New in v$PREV 🆕` section with `## What's New in v$VERSION 🆕`
-holding the same claims, and keep its link to the changelog: the README shows only the latest
-release. Re-run the step 1 literal check against `$VERSION` (every
-count 1), run the Pre-PR Checks, and open the pull request:
+`## $VERSION` section to `CHANGELOG.md`, above the newest entry, holding the approved release note:
+the workflow publishes exactly this section. In the README, replace the
+`## What's New in v$PREV 🆕` section with `## What's New in v$VERSION 🆕` holding the same claims,
+and keep its link to the changelog: the README shows only the latest release. Re-run the step 1
+literal check against `$VERSION` (every count 1), run the Pre-PR Checks, and open the pull request:
 
 ```bash
 git commit -am "chore(release): v$VERSION"
+.github/scripts/release.sh notes "$VERSION"     # the note as it will be published
 git push -u origin "release/v$VERSION"
 gh pr create --title "chore(release): v$VERSION" --body-file <notes with a ## Verification section>
 ```
 
-Merge it with a squash once the owner's approval from step 4 covers it, and record the merge
-commit:
+The branch must be named exactly `release/v$VERSION`: the workflow releases nothing else.
+
+A squash message that asks GitHub to skip CI would also skip the release. This must print 0:
 
 ```bash
-gh pr merge --squash --delete-branch
-git fetch origin && SHA=$(git rev-parse origin/main)
+gh pr view "release/v$VERSION" -R gcko/Cortado --json title,body,commits \
+  | grep -ciE '\[(skip ci|ci skip|no ci|skip actions|actions skip)\]|skip-checks: *true'
+```
+
+Merge it with a squash once the owner's approval from step 4 covers it, and record the merge
+commit. The merge starts the release workflow:
+
+```bash
+gh pr merge "release/v$VERSION" -R gcko/Cortado --squash --delete-branch
+SHA=$(gh pr view "release/v$VERSION" -R gcko/Cortado --json mergeCommit --jq .mergeCommit.oid)
+git switch main && git pull --ff-only origin main
 git show "$SHA:VERSION"                         # must print $VERSION
 ```
 
 If anything merged to `main` while the proposal waited, `origin/main` now holds more than you
-scanned. Re-run step 2 over the wider range before publishing; the approved number may no longer be
-the right one.
+scanned. Re-run step 2 over the range up to `$SHA` before tagging; the approved number may no longer
+be the right one.
 
-## 6. Publish, and confirm it landed
+## 6. Check the draft, tag it, and confirm it landed
 
-Package exactly the bump commit as `Cortado-source.zip`, copy `get-cortado.sh` from the same
-commit, and write the SHA-256 of both to `SHA256SUMS`. `install.sh --update` downloads the zip and
-`SHA256SUMS`; `get-cortado.sh` is the script people without git or Homebrew download and run
-(docs/install.md, "Install without git or Homebrew"), and it checks the zip against `SHA256SUMS`
-the same way. Its own line in `SHA256SUMS` lets a reader check the script before running it; both
-checkers read only the line for `Cortado-source.zip`, so the extra line is safe
-(`tests/test_get_cortado.sh` proves it for both). Attach all three in the release creation command
-so GitHub CLI uploads them before it publishes the Release.
+The workflow's jobs are `build`, `attest`, `draft` and `publish`. `publish` waits up to 30 minutes for
+the tag. If the checks below take longer, it fails without changing anything: create the tag, then
+run `gh run rerun "$RUN" -R gcko/Cortado --failed`.
+
+**a. Wait for the draft and for the checks on `main`.** `$VERSION` and `$SHA` come from step 5. Like
+`$LAST`, they and `$RUN` do not survive between shell invocations: set them again in each block.
+
+```bash
+RUN=$(gh run list -R gcko/Cortado --workflow release.yml --event push --commit "$SHA" --json databaseId --jq '.[0].databaseId')
+gh run view "$RUN" -R gcko/Cortado --json jobs --jq '.jobs[] | "\(.name): \(.status) \(.conclusion)"'
+gh run list -R gcko/Cortado --workflow ci.yml --event push --commit "$SHA" --json status,conclusion
+```
+
+Go on when `build`, `attest` and `draft` say `completed success`, and the `ci.yml` run does too. An
+empty `$RUN` a minute after the merge means the workflow did not start: see
+[If the workflow fails](#if-the-workflow-fails).
+
+**b. Check the draft against your own build of the same commit.** `release.sh build` gives the same
+bytes on every machine, so a difference means the draft is not this commit. `verify` checks the
+digests and the build provenance attestation of each file.
 
 ```bash
 (
   set -e
-  assets=$(mktemp -d)
-  trap 'rm -rf "$assets"' EXIT
-  git archive --format=zip --prefix="Cortado-$VERSION/" \
-    --output="$assets/Cortado-source.zip" "$SHA"
-  git show "$SHA:get-cortado.sh" > "$assets/get-cortado.sh"
-  (
-    cd "$assets"
-    if command -v shasum >/dev/null 2>&1; then
-      shasum -a 256 Cortado-source.zip get-cortado.sh
-    else
-      sha256sum Cortado-source.zip get-cortado.sh
-    fi
-  ) > "$assets/SHA256SUMS"
-
-  gh release create "v$VERSION" "$assets/Cortado-source.zip" "$assets/SHA256SUMS" \
-    "$assets/get-cortado.sh" \
-    -R gcko/Cortado --target "$SHA" --title "Cortado v$VERSION" --notes-file "<the approved note>"
-
-  mkdir "$assets/downloaded"
-  gh release download "v$VERSION" -R gcko/Cortado --dir "$assets/downloaded" \
-    --pattern Cortado-source.zip --pattern SHA256SUMS --pattern get-cortado.sh
-  cmp "$assets/Cortado-source.zip" "$assets/downloaded/Cortado-source.zip"
-  cmp "$assets/SHA256SUMS" "$assets/downloaded/SHA256SUMS"
-  cmp "$assets/get-cortado.sh" "$assets/downloaded/get-cortado.sh"
+  check=$(mktemp -d)
+  trap 'rm -rf "$check"' EXIT
+  .github/scripts/release.sh build "$SHA" "Cortado-$VERSION" "$check/local"
+  mkdir "$check/draft"
+  gh release download "v$VERSION" -R gcko/Cortado --dir "$check/draft"
+  for f in Cortado-source.zip get-cortado.sh SHA256SUMS; do cmp "$check/local/$f" "$check/draft/$f"; done
+  SUMS=$(shasum -a 256 < "$check/local/SHA256SUMS" | cut -d' ' -f1) \
+    GITHUB_SHA="$SHA" GITHUB_REF=refs/heads/main .github/scripts/release.sh verify "$check/draft"
+  gh release view "v$VERSION" -R gcko/Cortado --json isDraft,name,body --jq '"draft: \(.isDraft)\n\(.name)\n\n\(.body)"'
 )
 ```
 
-`--target` with a full SHA creates the tag on that commit server-side. All three `cmp` commands
-must exit zero. If publication or verification fails, inspect the existing tag, Release and assets
-before retrying. Confirm that the tag is on the bump commit and that installs can see the Release:
+It must exit 0, say `draft: true`, and show the approved note. On Linux use `sha256sum` for
+`shasum -a 256`. If any check fails, do not tag.
+
+**c. Create the tag.** This is the publication: the workflow publishes within about 15 seconds of
+seeing it. The full SHA matters, because a tag cannot be moved afterwards.
+
+```bash
+gh api repos/gcko/Cortado/git/refs -f ref="refs/tags/v$VERSION" -f sha="$SHA"
+gh run watch "$RUN" -R gcko/Cortado --exit-status
+```
+
+**d. Confirm that it landed.**
 
 ```bash
 git ls-remote --tags origin "refs/tags/v$VERSION"                          # exists
@@ -255,12 +278,90 @@ gh release view "v$VERSION" -R gcko/Cortado --json tagName,url,isDraft     # isD
 gh api repos/gcko/Cortado/releases/latest --jq .tag_name                   # v$VERSION
 curl -fsLo /dev/null -w '%{http_code}\n' \
   https://github.com/gcko/Cortado/releases/latest/download/get-cortado.sh   # 200: the docs' link works
+(
+  cd "$(mktemp -d)" && gh release download "v$VERSION" -R gcko/Cortado --pattern Cortado-source.zip &&
+    gh attestation verify Cortado-source.zip --repo gcko/Cortado \
+      --signer-workflow gcko/Cortado/.github/workflows/release.yml           # exit 0
+)
 ```
 
 The `releases/latest` line is what every install's `update` module and `./install.sh --check-update` read.
 
 If the Release published but `releases/latest` names an older tag, the new one was published as a
 prerelease or with `--latest=false`; fix it with `gh release edit "v$VERSION" --latest`.
+
+`install.sh --update` and `get-cortado.sh` read only the `Cortado-source.zip` line of `SHA256SUMS`.
+The `get-cortado.sh` line lets a reader check the script before running it
+(`tests/test_get_cortado.sh` proves both accept it).
+
+### If the workflow fails
+
+Read the failed job first (`gh run view "$RUN" -R gcko/Cortado --log-failed`). Every job can run again:
+a draft is reused, and a published release with the same files is left alone. A draft is invisible to
+installs, so there is no hurry.
+
+| What happened | Do this |
+|---|---|
+| A network or GitHub error in any job | `gh run rerun "$RUN" -R gcko/Cortado --failed` |
+| `publish` timed out waiting for the tag | Create the tag (step 6c), then the same re-run |
+| No run started, or `build` refused the commit | Nothing exists on GitHub yet. Read why: the merge must come from `release/v$VERSION`, change `VERSION`, and be newer than the latest release. A fix on `main` cannot restart it, because only the merge that changes `VERSION` does. Use the manual route, or land the fix and release the next version |
+| `draft` says the release is not this workflow's draft | Someone made or changed a release for this tag. Look at it with the owner before going on |
+| The draft is good and tagged, but GitHub refused to publish it | Publish it as the owner: `gh release edit "v$VERSION" -R gcko/Cortado --draft=false --latest`. Then re-run the failed jobs, which check the published files, and do step 6d |
+| The tag is on the wrong commit | Never move it. Release the next version |
+
+### The manual route
+
+Use this only when the workflow cannot finish and the owner agrees to publish without it. It builds
+the same files here. Without a successful `attest` job they carry no provenance attestation, so remove
+the note's "Check where it came from" section, and tell the owner.
+
+Stop the workflow first, so that two publishers never race, and look for what it left:
+
+```bash
+gh run cancel "$RUN" -R gcko/Cortado                       # skip it if the run has ended
+gh release view "v$VERSION" -R gcko/Cortado --json isDraft,assets,author
+```
+
+If a draft is there and passes step 6b, tag it (step 6c) and publish it with the `gh release edit`
+line above. If it fails step 6b, delete the draft with the owner's yes
+(`gh release delete "v$VERSION" -R gcko/Cortado`, never with `--cleanup-tag`).
+
+With no release left for the tag, write the note to a file with
+`.github/scripts/release.sh notes "$VERSION" "$SHA"`, edit it as above, show it to the owner, then:
+
+```bash
+(
+  set -e
+  assets=$(mktemp -d)
+  trap 'rm -rf "$assets"' EXIT
+  .github/scripts/release.sh build "$SHA" "Cortado-$VERSION" "$assets/local"
+  gh release create "v$VERSION" "$assets/local/Cortado-source.zip" "$assets/local/SHA256SUMS" \
+    "$assets/local/get-cortado.sh" \
+    -R gcko/Cortado --target "$SHA" --title "Cortado v$VERSION" --notes-file "<the approved note>"
+  mkdir "$assets/downloaded"
+  gh release download "v$VERSION" -R gcko/Cortado --dir "$assets/downloaded"
+  for f in Cortado-source.zip get-cortado.sh SHA256SUMS; do cmp "$assets/local/$f" "$assets/downloaded/$f"; done
+)
+```
+
+`--target` with a full SHA creates the tag on that commit. The files are attached in the creation
+command, so GitHub CLI uploads them before it publishes. Every `cmp` must exit zero. Then do step 6d;
+its attestation line passes only if the `attest` job succeeded.
+
+### Rehearse the workflow
+
+A manual run is always a dry run. Do one after any change to `release.yml` or `release.sh`, from `main`:
+
+```bash
+gh workflow run release.yml -R gcko/Cortado --ref main
+gh run list -R gcko/Cortado --workflow release.yml --event workflow_dispatch --limit 1
+gh release list -R gcko/Cortado          # afterwards: no v0.0.0-dryrun draft is left
+```
+
+It builds, signs, drafts under the tag name `v0.0.0-dryrun.<run id>`, downloads and verifies the draft,
+then deletes it. It creates no tag and leaves one public attestation, for a zip whose folder is named
+`Cortado-X.Y.Z-dryrun`. It does not cover the pull request check, the tag wait or the publication. A
+run from any other branch only builds.
 
 ### The first release
 
@@ -274,12 +375,13 @@ cover the move from Barista: `docs/migrating-from-barista.md` is the source.
 
 `--generate-notes` produces a list of merged pull request titles. That is a changelog, not a
 release note, and a reader who did not follow the work learns nothing from it. Write the note by
-hand, in this order:
+hand as the `## X.Y.Z` section of `CHANGELOG.md`, with `###` for any subheading. The workflow adds how
+to upgrade and how to check the files' provenance. Keep this order:
 
 1. What changed for someone using the statusline, as two to four plain claims, each one sentence of
    what they can now see or set and, where useful, the pull request that did it.
 2. Anything the breaking-change scan found, and what the reader has to do about it.
-3. How to upgrade: `./install.sh --update` from a checkout, or `git pull` and `./install.sh`.
+3. How to upgrade, only when it takes more than the commands the workflow adds.
 4. What did not change, when a reader might reasonably wonder.
 
 Never promise something the release did not ship. Every claim must trace to a commit in the range:
@@ -305,6 +407,8 @@ Never change `VERSION` or its literals outside a `release/v*` pull request.
 
 Never publish without an explicit yes in this run. Approval for a previous release is not approval
 for this one.
+
+Never create the tag before step 6b passes. The tag publishes the release.
 
 Never read the last release from local tags.
 

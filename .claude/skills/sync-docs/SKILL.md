@@ -46,6 +46,7 @@ a diff-and-reconcile pass, not a rewrite.
 | `cortado.conf` comments | The per-setting reference every install ships with. | Comment lines only. Each documented key must be one the code reads, with the default the code uses. |
 | Module header comments (`# Configuration options:`) | The per-module option reference. | Comment lines only. Each listed option must match a `${KEY:-default}` read in that module, default included. |
 | `.github/workflows/ci.yml` | The automated pull request and main checks. | Read it to verify the CI policy in `AGENTS.md`. |
+| `.github/workflows/release.yml`, `.github/scripts/release.sh` | How a release is built, signed, drafted and published. | The `cortado-release` skill and `AGENTS.md`, "Versioning and Releases", must match them. |
 | `.claude/skills/*/SKILL.md` and their `references/` | Repository development skills, including this one. Not shipped. | `.claude/skills/` is canonical; each `.agents/skills/<name>` is a relative symlink to it, and each skill has its own `agents/openai.yaml`. A skill's commands must have been run before they are written down. |
 
 ## Files that are not documentation: never reconcile these
