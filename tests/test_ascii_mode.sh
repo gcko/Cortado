@@ -113,12 +113,14 @@ payload() {
 }
 
 # render <config-dir> <stub-state> <payload> <config lines...>
+# The platform is forced, so both hosts run the same states: macOS unless
+# STATE_OS says linux.
 render() {
     local sb="$1" state="$2" input="$3" path="$TEST_BASE/bin:$PATH"
     shift 3
     [ -z "$state" ] || path="$TEST_BASE/stubs/$state:$path"
     printf '%s\n' "$@" > "$sb/cortado.conf" && chmod 600 "$sb/cortado.conf" || return 1
-    printf '%s' "$input" | env -i PATH="$path" HOME="$TEST_BASE/home" TMPDIR="$sb" LC_ALL=C.UTF-8 TZ=UTC \
+    printf '%s' "$input" | env -i CORTADO_OS="${STATE_OS:-darwin}" PATH="$path" HOME="$TEST_BASE/home" TMPDIR="$sb" LC_ALL=C.UTF-8 TZ=UTC \
         DOCKER_CONFIG="$TEST_BASE/docker-config" CLAUDE_CONFIG_DIR="$sb" \
         APP_SANDBOX_CONTAINER_ID="${SANDBOXED-test}" NVM_DIR="$TEST_BASE/nvm" \
         /bin/bash "${RENDER_ROOT:-$PROJECT_ROOT}/cortado.sh" 2>&1
@@ -179,6 +181,7 @@ state() {
     shift 4
     [ "$#" -eq 0 ] || shift
     COVERED="$COVERED$module "
+    [ "${STATE_OS:-darwin}" = darwin ] || name="$name, on Linux"
     flag="MODULE_$(printf '%s' "$module" | tr 'a-z-' 'A-Z_')"
     input=$(payload "$extra") || exit 1
     for mode in "${MODES[@]}"; do
@@ -360,6 +363,9 @@ state rate-limits 'fetched reading' '=5h:42% [OK] 7d:10% [OK]' api-ok
 state rate-limits 'refused by the API' '=5h:-- 7d:--' api-limited
 SEED=
 
+# skip <what> <reason>: a state this host cannot run.
+skip() { printf 'SKIP: %s (%s)\n' "$1" "$2"; }
+
 state time 'date and time' 'DATE: ' ''
 state time 'compact' 'TIME: ' '' '' 'DISPLAY_MODE="compact"'
 
@@ -396,6 +402,58 @@ state docker 'no reading' 'DOCKER: --' none
 state node 'version and nvm' 'NODE: 20.0.0 (nvm)' '' '' 'NODE_SHOW_NVM="true"'
 state node 'no reading' 'NODE: --' none
 state timezone 'two zones' 'TOK: ' '' '' 'TIMEZONE_ZONES="UTC,Asia/Tokyo"'
+
+# The Linux branches. /proc and /sys are not there to fake on every host, so
+# the tools that read them answer for them, and pass everything else through.
+real_grep=$(type -P grep) real_cut=$(type -P cut) real_cat=$(type -P cat)
+stubs linux grep "case \"\$*\" in
+    *MemTotal*) echo 'MemTotal: 8388608 kB' ;;
+    *MemAvailable*) echo 'MemAvailable: 6291456 kB' ;;
+    */proc/stat*)
+        if [ -f \"\$TMPDIR/stat-read\" ]; then echo 'cpu 125 0 100 875'
+        else : > \"\$TMPDIR/stat-read\"; echo 'cpu 100 0 100 800'; fi ;;
+    *) exec $real_grep \"\$@\" ;;
+esac"
+stubs linux cut "case \"\$*\" in */proc/uptime) echo 90000 ;; *) exec $real_cut \"\$@\" ;; esac"
+stubs linux cat "case \"\$*\" in */sys/class/thermal/*) echo 62000 ;; *) exec $real_cat \"\$@\" ;; esac"
+stubs linux sensors "echo 'Core 0:       +62.0°C  (high = +80.0°C)'"
+stubs linux nproc 'echo 4'
+stubs linux hostname 'echo 192.0.2.4'
+stubs linux xbacklight 'echo 50'
+stubs linux-none grep "case \"\$*\" in */proc/*) exit 1 ;; *) exec $real_grep \"\$@\" ;; esac"
+stubs linux-none cut "case \"\$*\" in */proc/*) exit 1 ;; *) exec $real_cut \"\$@\" ;; esac"
+stubs linux-none cat "case \"\$*\" in */sys/class/thermal/*) exit 1 ;; *) exec $real_cat \"\$@\" ;; esac"
+for tool in sensors nproc hostname uptime xbacklight; do stubs linux-none "$tool" 'exit 1'; done
+
+STATE_OS=linux
+state cpu 'reading' 'CPU: 25% [OK]' linux
+state cpu 'no reading' 'CPU: --' linux-none
+state memory 'reading' 'MEM: 25% [OK]' linux
+state memory 'used and total' 'MEM: 2G/8G' linux '' 'MEMORY_SHOW_USED="true"'
+state memory 'no reading' 'MEM: --' linux-none
+state uptime 'uptime and load' 'UP: 1d 1h [0.50]' linux '' 'UPTIME_SHOW_LOAD="true"'
+state uptime 'no reading' 'UP: --' linux-none
+state load 'reading' 'LOAD: 0.50 0.35 0.20 [OK]' linux '' 'LOAD_SHOW_ALL="true"'
+state load 'no reading' 'LOAD: --' linux-none
+state temperature 'celsius' 'TEMP: 62C [OK]' linux
+state temperature 'fahrenheit' 'TEMP: 143F' linux '' 'TEMP_UNITS="F"'
+state temperature 'no reading' 'TEMP: --' linux-none
+state network 'address' '=NET: 192.0.2.4' linux '' 'NETWORK_SHOW_SSID="true"'
+state network 'no reading' 'NET: --' linux-none
+# A host's own backlight files and /proc cannot be replaced.
+if compgen -G '/sys/class/backlight/*/brightness' > /dev/null; then
+    skip 'brightness on Linux' "this host's own backlight would be read"
+else
+    state brightness 'reading with a bar' 'BRT: 50% ' linux '' 'BRIGHTNESS_SHOW_BAR="true"'
+    state brightness 'no reading' 'BRT: --' linux-none
+fi
+if [ -d /proc/self ]; then
+    state processes 'count with status' ' [OK]' '' '' 'PROC_SHOW_STATUS="true"' \
+        'PROC_WARNING_THRESHOLD="1000000"' 'PROC_CRITICAL_THRESHOLD="1000000"'
+else
+    skip 'processes on Linux' 'no /proc on this host, so the ps branch above is all there is'
+fi
+STATE_OS=
 
 # Every symbol wttr.in's %c prints, and the words that stand for them.
 index=0
@@ -436,7 +494,9 @@ everything() {
     while :; do
         out=$(render "$sb" '' "$(payload "$full")" "${FLAGS[@]}" "$@")
         tries=$((tries - 1))
-        case "$out" in *'CPU: --'*|*'DOCKER: --'*|*'NODE: --'*|*'LOAD: --'*|*'BRT: --'*|*'PROC: --'*|*'NET: --'*) ;; *) break ;; esac
+        # Every tool answers, so an absent reading is a probe that has not
+        # landed. The monochrome progress bar has "-" cells of its own.
+        case "$out" in *': --'*|*'| --'*|*'|--'*) ;; *) break ;; esac
         [ "$tries" -gt 0 ] || break
         sleep 0.1
     done
