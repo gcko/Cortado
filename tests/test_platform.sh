@@ -22,7 +22,7 @@ esac
 
 payload='{"model":{"display_name":"Opus"},"cwd":"/nonexistent"}'
 order='MODULE_ORDER="sandbox,model,battery"'
-mac_line='SANDBOX | MODEL: Opus | BAT: 64% ⚡'
+mac_line='SANDBOX | MODEL: Opus | BAT: 64% CHG'
 export APP_SANDBOX_CONTAINER_ID=platform-test
 
 echo "=== no module asks uname ==="

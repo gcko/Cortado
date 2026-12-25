@@ -511,6 +511,7 @@ load_modules() {
         is_compact() { [[ "${DISPLAY_MODE:-normal}" == compact || "${1:-}" == true ]]; }
         get_icon() { echo "$1"; }
         get_icon_reply() { REPLY="$1"; }
+        ascii_glyph_reply() { REPLY="$1"; }
         get_status() { echo ""; }
         get_status_reply() { REPLY=; }
         get_status_4level() { echo ""; }

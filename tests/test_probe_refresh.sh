@@ -385,7 +385,7 @@ if [[ "$section" = all || "$section" = lifecycle ]]; then
     fi
     render_is 'an expired failure renders absence while retrying' '--' normal
     if wait_for_file "$CACHE_DIR/weather-default-u"; then
-        render_is 'successful retry supplies fresh weather' '☀️ 72°F' normal
+        render_is 'successful retry supplies fresh weather' 'clear 72F' normal
     fi
     assert_eq 'expiry allows a new request' 2 "$(calls)"
     if [ -f "$CACHE_DIR/weather-default-u" ]; then
@@ -652,7 +652,7 @@ if [[ "$section" = all || "$section" = validation ]]; then
     printf '%s\n' '☀️+2°C' > "$CACHE_DIR/weather"
     render_is 'automatic US weather ignores an undifferentiated legacy entry' '--' normal
     if wait_for_file "$CACHE_DIR/weather-default-u"; then
-        render_is 'automatic US weather only displays the new reading' '☀️ 72°F' normal
+        render_is 'automatic US weather only displays the new reading' 'clear 72F' normal
     else
         fail 'automatic US weather publishes a distinct entry'
     fi
@@ -669,7 +669,7 @@ if [[ "$section" = all || "$section" = validation ]]; then
     render_is 'cold weather for a configured location shows absence' '--' freezing
     request_key=$(perl -MDigest::SHA=sha256_hex -e 'print sha256_hex("Test\0m")')
     if wait_for_file "$CACHE_DIR/weather-$request_key"; then
-        render_is 'negative temperatures retain their sign' '❄️ -12°C' freezing
+        render_is 'negative temperatures retain their sign' 'heavy snow -12C' freezing
         printf '%s\n' 'WEATHER_LOCATION=Different' >> "$sb/cortado.conf"
         render_is 'a changed weather location does not reuse the last reading' '--' normal
     else
@@ -687,7 +687,7 @@ if [[ "$section" = all || "$section" = validation ]]; then
     sandbox weather 'WEATHER_CACHE_TTL=0' 'date() { printf "%s\n" 946684800; }'
     printf '%s\n' '☀️+72°F' > "$CACHE_DIR/weather-default-u"
     perl -e 'utime 946684800, 946684800, $ARGV[0]' "$CACHE_DIR/weather-default-u"
-    render_is 'zero weather TTL still displays a reading from the current second' '☀️ 72°F' normal
+    render_is 'zero weather TTL still displays a reading from the current second' 'clear 72F' normal
 fi
 
 if [[ "$section" = all || "$section" = local ]]; then
@@ -761,7 +761,7 @@ if [[ "$section" = all || "$section" = resolution ]]; then
     sandbox weather 'curl() { printf "%s\n" "☀️+72°F"; }'
     render_is 'a trusted curl function starts cold' '--' fail
     if wait_for_file "$CACHE_DIR/weather-default-u" 80 "$CACHE_DIR/weather-default-u-failed"; then
-        render_is 'the detached worker uses the trusted curl function' '☀️ 72°F' fail
+        render_is 'the detached worker uses the trusted curl function' 'clear 72F' fail
     else
         fail 'the trusted curl function publishes a reading'
     fi
@@ -816,7 +816,7 @@ if [[ "$section" = all || "$section" = clear ]]; then
         if wait_for_lock "$CACHE_DIR/weather-default-u-lock"; then
             render_is 'a pre-clear request cannot repopulate the cache' '--' normal
             if wait_for_file "$CACHE_DIR/weather-default-u"; then
-                render_is 'weather warms from a post-clear request' '☀️ 72°F' normal
+                render_is 'weather warms from a post-clear request' 'clear 72F' normal
             else
                 fail 'the post-clear request publishes'
             fi
@@ -842,7 +842,7 @@ if [[ "$section" = all || "$section" = publication ]]; then
             assert_eq 'a clear also invalidates an in-flight failure entry' '' "$(cat "$CACHE_DIR/weather-default-u-failed" 2>/dev/null)"
             render_is 'a new refresh can run without the discarded cooldown' '--' normal
             if wait_for_file "$CACHE_DIR/weather-default-u"; then
-                render_is 'weather recovers with a post-clear reading' '☀️ 72°F' normal
+                render_is 'weather recovers with a post-clear reading' 'clear 72F' normal
             else
                 fail 'the post-clear refresh publishes'
             fi
@@ -963,12 +963,12 @@ fi
 if [[ "$section" = all || "$section" = privacy ]]; then
     for entry in weather-default-u weather-default-u-failed; do
         sandbox weather
-        case "$entry" in weather-default-u) value='☀️+72°F'; expected='☀️ 72°F' ;; *) value=--; expected=-- ;; esac
+        case "$entry" in weather-default-u) value='☀️+72°F'; expected='clear 72F' ;; *) value=--; expected=-- ;; esac
         (umask 077; printf '%s\n' "$value" > "$CACHE_DIR/$entry")
         chmod 755 "$CACHE_DIR"
         render normal
         mode=$(perl -e 'printf "%o", (stat($ARGV[0]))[2] & 0777' "$CACHE_DIR")
-        if [ "$(cat "$sb/output")" = '☀️ 72°F' ]; then
+        if [ "$(cat "$sb/output")" = 'clear 72F' ]; then
             assert_eq 'a warm reading is displayed only from a private cache directory' 700 "$mode"
         fi
         for ((i=0; i<40; i++)); do
