@@ -156,5 +156,9 @@ for layout_columns in '' 0 08 010 10000 ' 15' 1e3 -5; do
     assert_eq "COLUMNS=[$layout_columns] is left to tput" $'📁 tmp\n🤖 Opus' "$(columns_render "$layout_columns" 15)"
 done
 
+# tput never saw a COLUMNS that only the config set, so neither does the layout.
+assert_eq 'a COLUMNS the render did not inherit is left to tput' $'📁 tmp\n🤖 Opus' \
+    "$(unset COLUMNS; CORTADO_CONF_ALLOW_BASH=1 render C.UTF-8 "$payload" 'COLUMNS=200' 'tput() { echo 15; }')"
+
 printf '\nResults: %d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

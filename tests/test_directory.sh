@@ -73,12 +73,12 @@ check_render 'directory reads the name without starting a program' 'DIR: fixture
 
 # The name is the one $(basename) gave, then $( ) of the truncation (#121).
 check_path() {
-    local path="$1" full="${2:-false}" expected actual
+    local path="$1" show_full="${2:-false}" expected actual
     expected=$(
         # shellcheck source=modules/utils.sh
         . "$PROJECT_ROOT/modules/utils.sh"
         p=$path
-        if [ "$full" != true ]; then
+        if [ "$show_full" != true ]; then
             case "$p" in (-*) p="./$p" ;; esac
             p=$(/usr/bin/basename "$p")
         fi
@@ -91,10 +91,10 @@ check_path() {
         . "$PROJECT_ROOT/modules/utils.sh"
         # shellcheck source=modules/directory.sh
         . "$PROJECT_ROOT/modules/directory.sh"
-        DIRECTORY_STYLE=text DIRECTORY_MAX_LENGTH=12 DIRECTORY_SHOW_FULL_PATH=$full
+        DIRECTORY_STYLE=text DIRECTORY_MAX_LENGTH=12 DIRECTORY_SHOW_FULL_PATH=$show_full
         printf '%s.' "$(module_directory "$path")"
     )
-    assert_eq "directory name of $(printf '%q' "$path") (full path: $full)" "$expected" "$actual"
+    assert_eq "directory name of $(printf '%q' "$path") (full path: $show_full)" "$expected" "$actual"
 }
 for path in / // /// a a/ a// /a/b /a/b/ /a/b// . .. ./ -foo -foo/ -n -e a/-n - -- 'a b' '*' '~' \
     $'x\n' $'x\n/' $'x\n\n' $'/\n' $'a/\n' $'a\nb' 'é/ñandú' 'a\b' \

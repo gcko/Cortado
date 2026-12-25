@@ -20,6 +20,7 @@ safe_int_reply() {
 # Make REPLY what $( ) captured from a function that echoed it: echo takes a
 # word such as -n as an option, and $( ) drops trailing newlines.
 echo_reply() {
+    # shellcheck disable=SC2116 # What echo does to the word is what is wanted.
     case "$REPLY" in -*|*\\*|*$'\n') REPLY=$(echo "$REPLY") ;; esac
 }
 

@@ -28,8 +28,11 @@ chmod +x "$TEST_BASE/bin/date"
 
 check_render 'time shows the measured date and clock' 'DATE: 11/25 TIME: 09:42 AM' normal
 check_render 'time asked for both fields in one call' 'DATE: 11/25 TIME: 09:42 AM' normal
-[ -s "$TEST_BASE/bin/date.joined" ] && pass 'the two fields came from one date call' ||
+if [ -s "$TEST_BASE/bin/date.joined" ]; then
+    pass 'the two fields came from one date call'
+else
     fail 'the two fields did not come from one date call'
+fi
 check_render 'time shows absence when both date reads fail' 'DATE: -- TIME: --' failed
 check_render 'time keeps the date when the clock is unavailable' 'DATE: 11/25 TIME: --' date-only
 check_render 'time shows absence when date returns empty output' 'DATE: -- TIME: --' empty
