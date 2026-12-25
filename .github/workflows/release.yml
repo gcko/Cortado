@@ -1,0 +1,120 @@
+name: Release
+
+# Merging release/vX.Y.Z changes VERSION on main, which starts this workflow. It
+# builds and signs the release files, puts them in a draft, waits for the owner to
+# create the tag, and publishes. The cortado-release skill is the procedure; the
+# logic and its checks are in .github/scripts/release.sh (tests/test_release.sh).
+#
+# A manual run is always a dry run. On main it builds, signs, drafts, verifies and
+# deletes the draft; on any other branch it only builds. There is no pull request
+# trigger, and nothing here creates a tag.
+on:
+  push:
+    branches: [main]
+    paths: [VERSION]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: release-${{ github.event_name }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.repository == 'gcko/Cortado'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions: { contents: read, pull-requests: read }
+    outputs:
+      tag: ${{ steps.build.outputs.tag }}
+      sums: ${{ steps.build.outputs.sums }}
+    steps:
+      # Two commits: the check that VERSION changed reads the parent.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Check the commit and build the release files
+        id: build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/release.sh ci-build "$RUNNER_TEMP/dist"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist
+          path: ${{ runner.temp }}/dist
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 30
+
+  # The only job that can sign. It runs no code from the repository.
+  attest:
+    if: github.repository == 'gcko/Cortado' && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions: { id-token: write, attestations: write }
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist
+      - name: Check the files are the ones the build job made
+        env:
+          SUMS: ${{ needs.build.outputs.sums }}
+        run: |
+          printf '%s  dist/SHA256SUMS\n' "$SUMS" | sha256sum --strict -c -
+          cd dist
+          sha256sum --strict -c SHA256SUMS
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: |
+            dist/Cortado-source.zip
+            dist/get-cortado.sh
+            dist/SHA256SUMS
+
+  draft:
+    if: github.repository == 'gcko/Cortado' && github.ref == 'refs/heads/main'
+    needs: [build, attest]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions: { contents: write, attestations: read }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: ${{ runner.temp }}/dist
+      - name: Create or refresh the draft, then verify it
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.build.outputs.tag }}
+          SUMS: ${{ needs.build.outputs.sums }}
+        run: bash .github/scripts/release.sh draft "$RUNNER_TEMP/dist"
+      - name: Delete the dry-run draft
+        if: ${{ always() && github.event_name == 'workflow_dispatch' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.build.outputs.tag }}
+        run: bash .github/scripts/release.sh discard-dry-run
+
+  # Waits up to 30 minutes for the owner's tag. Re-run failed jobs to wait again.
+  publish:
+    if: github.repository == 'gcko/Cortado' && github.ref == 'refs/heads/main' && github.event_name == 'push'
+    needs: [build, draft]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions: { contents: write, attestations: read }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Wait for the tag, verify the draft again and publish it
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.build.outputs.tag }}
+          SUMS: ${{ needs.build.outputs.sums }}
+        run: bash .github/scripts/release.sh publish
