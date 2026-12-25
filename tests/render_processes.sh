@@ -26,7 +26,7 @@ PROCESS_CALIBRATION=20
 # A series stops at either limit, so a failing step stays under a minute.
 PROCESS_SAMPLES=${PROCESS_SAMPLES:-100}
 # A calibration sample is cheap, and a busy machine seldom gives an exact one.
-PROCESS_CALIBRATION_SAMPLES=${PROCESS_CALIBRATION_SAMPLES:-500}
+PROCESS_CALIBRATION_SAMPLES=${PROCESS_CALIBRATION_SAMPLES:-2000}
 PROCESS_SECONDS=${PROCESS_SECONDS:-20}
 
 # count_processes <stdin file> <output file> <command...> - print how many
