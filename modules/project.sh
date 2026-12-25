@@ -75,20 +75,21 @@ _format_project() {
     local name="$2"
     local style="${PROJECT_STYLE:-both}"
 
-    if [ "${USE_ICONS:-true}" != "true" ]; then
+    # In ASCII mode, or under a theme without an icon here, the name stands alone.
+    if [ "${USE_ICONS:-true}" != "true" ] || [ -z "$icon${_THEME_PROJECT_ICON-default}" ]; then
         echo "$name"
         return
     fi
 
     case "$style" in
         icon)
-            echo "${icon:-$name}"
+            echo "$icon"
             ;;
         text)
             echo "$name"
             ;;
         *)  # both (default)
-            echo "${icon:+$icon }$name"
+            echo "$icon $name"
             ;;
     esac
 }

@@ -280,6 +280,10 @@ want=$(render "$odd" 'MODULE_ORDER="model"')
 assert_eq 'minimal prints a control byte in a model name as default does' "${want#* }" \
     "$(render "$odd" 'MODULE_ORDER="model"' 'COLOR_THEME="minimal"')"
 
+assert_eq 'default: an icon that echo swallows still leaves its space' ' cortado |  Node.js |  12/25  02:30 PM' \
+    "$(render "$MISSING" 'MODULE_ORDER="directory,project,time"' 'DIRECTORY_ICON="-n"' 'PROJECT_ICON_NODE="-n"' \
+        'TIME_DATE_ICON="-n"' 'TIME_CLOCK_ICON="-n"')"
+
 echo '=== nerd without a Nerd Font ==='
 plain=$(look nerd critical | LC_ALL=C perl -pe 's/\xee[\x80-\xbf]{2}|\xef[\x80-\xa3][\x80-\xbf]//g')
 assert_contains 'the bar and the context level stay readable' '▰▰▰▰▰▰▱▱ 78% ✗' "$plain"

@@ -23,7 +23,9 @@
 
 module_directory() {
     local current_dir="$1"
-    local icon=$(get_icon "${DIRECTORY_ICON:-${_THEME_NO_ICON-📁}}" "DIR:")
+    # The icon and the space after it, or nothing for a theme without icons.
+    local icon="${DIRECTORY_ICON:-${_THEME_NO_ICON-📁}}"
+    [ -z "$icon" ] || icon="$(get_icon "$icon" "DIR:") "
     local style="${DIRECTORY_STYLE:-icon}"
     local show_full="${DIRECTORY_SHOW_FULL_PATH:-false}"
     local max_len="${DIRECTORY_MAX_LENGTH:-20}"
@@ -46,7 +48,7 @@ module_directory() {
     else
         dir_name="--"
         # Without an icon, a bare "--" would not say what is missing.
-        [ "$style" = both ] || icon="${icon:-directory}"
+        [ "$style" = both ] || icon="${icon:-directory }"
     fi
 
     # Format output based on style
@@ -55,10 +57,10 @@ module_directory() {
             echo "Dir: $dir_name"
             ;;
         both)
-            echo "${icon:+$icon }Dir: $dir_name"
+            echo "${icon}Dir: $dir_name"
             ;;
         *)  # icon (default)
-            echo "${icon:+$icon }$dir_name"
+            echo "$icon$dir_name"
             ;;
     esac
 }
