@@ -37,12 +37,19 @@ Answer all of these before looking at any diff. Any "no" stops the run.
 git fetch --prune --tags origin
 git switch main && git pull --ff-only origin main
 git status --porcelain                    # must be empty
-LAST=$(git ls-remote --tags --refs origin 'v*' | sed 's|.*refs/tags/||' | sort -V | tail -1)
-echo "last release on origin: ${LAST:-none}"
+LAST=$(gh release view -R gcko/Cortado --json tagName --jq .tagName)
+echo "last published release: ${LAST:-none}"
+git ls-remote --tags --refs origin 'v*' | sed 's|.*refs/tags/||' | sort -V | tail -1   # must be the same tag
 cat VERSION
 ```
 
-**Read the last tag from `origin`, never from `git tag -l`.** This clone can carry `v1.5.0` to
+**Start from the last published release.** A tag alone proves nothing: a release that failed after
+tagging leaves a tag that no user ever got, and counting changes from it would drop them from the
+next release's notes. If the two lines above differ, finish the unpublished one
+([If the workflow fails](#if-the-workflow-fails)), or keep `$LAST` as it is and give this release a
+number above both.
+
+**Read tags from `origin`, never from `git tag -l`.** This clone can carry `v1.5.0` to
 `v1.8.0` from pstuart/Barista. Those tags do not exist on `gcko/Cortado` and are not ancestors of
 `main`, so a range built on one compares two unrelated histories. On 2026-11-22 `origin` had no
 release tags at all.
@@ -79,7 +86,7 @@ zero commits, empty diffs, exit 0, exactly like a release with nothing in it.
 Commit census first, because it is cheap and frames everything else:
 
 ```bash
-LAST=$(git ls-remote --tags --refs origin 'v*' | sed 's|.*refs/tags/||' | sort -V | tail -1); [ -n "$LAST" ] || echo "STOP: no release tag on origin; see The first release"
+LAST=$(gh release view -R gcko/Cortado --json tagName --jq .tagName); [ -n "$LAST" ] || echo "STOP: no published release; see The first release"
 git log --oneline "$LAST"..origin/main | grep -v 'chore(release)'
 git log --format='%s' "$LAST"..origin/main | grep -v '^chore(release)' \
   | sed -E -e 's/^([a-z]+)(\([^)]*\))?!?:.*/\1/' -e t -e 's/.*/(unprefixed)/' \
@@ -210,11 +217,20 @@ Merge it with a squash once the owner's approval from step 4 covers it, and reco
 commit. The merge starts the release workflow:
 
 ```bash
-gh pr merge "release/v$VERSION" -R gcko/Cortado --squash --delete-branch
+PR=$(gh pr view "release/v$VERSION" -R gcko/Cortado --json number,headRefOid --jq '"\(.number) \(.headRefOid)"')
+gh api -X PUT "repos/gcko/Cortado/pulls/${PR% *}/merge" -f merge_method=squash -f sha="${PR#* }" \
+  -f commit_title="chore(release): v$VERSION (#${PR% *})"
 SHA=$(gh pr view "release/v$VERSION" -R gcko/Cortado --json mergeCommit --jq .mergeCommit.oid)
 git switch main && git pull --ff-only origin main
 git show "$SHA:VERSION"                         # must print $VERSION
 ```
+
+`gh pr merge` refuses this merge ("base branch policy prohibits the merge"), because the `main`
+ruleset lets only the owner's bypass update it. The call above uses that bypass, and merges only the
+head that was checked. GitHub deletes the branch.
+
+Merge nothing else to `main` until the tag exists: a later push cancels this commit's `ci.yml` run,
+which step 6a needs. If that happened, re-run it with `gh run rerun <run id> -R gcko/Cortado`.
 
 If anything merged to `main` while the proposal waited, `origin/main` now holds more than you
 scanned. Re-run step 2 over the range up to `$SHA` before tagging; the approved number may no longer
@@ -329,6 +345,14 @@ If a draft is there and passes step 6b, tag it (the first command of step 6c), r
 and at once publish it with the `gh release edit` line above. Then run step 6b a last time: it must
 pass again and say `draft: false`. If the draft fails step 6b, delete the draft with the owner's yes
 (`gh release delete "v$VERSION" -R gcko/Cortado`, never with `--cleanup-tag`).
+
+Look at the tag before creating a release, because GitHub ignores `--target` when the tag exists:
+
+```bash
+git ls-remote --tags origin "refs/tags/v$VERSION"        # nothing, or exactly $SHA
+```
+
+If it names another commit, stop and release the next version.
 
 With no release left for the tag, write the note to a file with
 `.github/scripts/release.sh notes "$VERSION" "$SHA"`, edit it as above, show it to the owner, then:
