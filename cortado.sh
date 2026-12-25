@@ -294,48 +294,63 @@ create_module_stderr() (
     printf '%s\n' "$dir"
 ) 2>/dev/null
 
+# capture_module_stderr <dir> - read one command's stderr from stdin, keeping
+# the first 64 KiB in <dir>/data and the count of the rest in <dir>/omitted.
+# It ends at end of file, or, once <dir>/done says the command has returned,
+# when the pipe has been idle for 100 ms (1 s at most): a process that
+# outlives the render can hold the write end open for good.
 capture_module_stderr() {
-    local dir="$1" counter total retained
-    if command -v dd >/dev/null; then
-        # BSD head can consume bytes past its output limit on a pipe.
-        LC_ALL=C dd ibs=1 obs=4096 count=65536 >| "$dir/data" &&
-            LC_ALL=C wc -c >| "$dir/omitted"
-        return
-    fi
-
-    # Count a second stream in full so head's read-ahead cannot lose bytes.
-    [ -p "$dir/count" ] || mkfifo "$dir/count" || return 1
-    LC_ALL=C wc -c >| "$dir/total" < "$dir/count" &
-    counter=$!
-    if ! (
-        set -o pipefail
-        LC_ALL=C tee "$dir/count" | {
-            local status=0
-            LC_ALL=C head -c 65536 >| "$dir/data" || status=$?
-            cat >/dev/null && [ "$status" -eq 0 ]
+    # shellcheck disable=SC2016 # Perl source, expanded by perl.
+    exec perl -MTime::HiRes=time -e '
+        my $dir = shift;
+        my $ok = open(my $data, ">", "$dir/data");
+        my ($kept, $omitted, $end) = (0, 0, 0);
+        my $input = "";
+        vec($input, 0, 1) = 1;
+        while (1) {
+            $end = time + 1 if !$end && -s "$dir/done";
+            last if $end && time >= $end;
+            my $ready = select(my $read = $input, undef, undef, $end ? 0.1 : 0.02);
+            if ($ready > 0) {
+                my $got = sysread(STDIN, my $bytes, 65536);
+                next unless defined $got;
+                last unless $got;
+                my $take = $got < 65536 - $kept ? $got : 65536 - $kept;
+                # Unbuffered, so a stopped reader loses nothing it has read.
+                $ok = 0 if $take && $ok && (syswrite($data, $bytes, $take) || 0) != $take;
+                $kept += $take;
+                $omitted += $got - $take;
+            } elsif ($ready == 0 && $end) {
+                last;
+            }
         }
-    ); then
-        kill "$counter" 2>/dev/null || :
-        wait "$counter" 2>/dev/null || :
-        return 1
-    fi
-    wait "$counter" || return 1
-    IFS=' ' read -r total < "$dir/total" || return 1
-    retained=$(LC_ALL=C wc -c < "$dir/data") || return 1
-    printf '%d\n' "$((total - retained))" >| "$dir/omitted"
+        open(my $count, ">", "$dir/omitted") or exit 1;
+        print {$count} "$omitted\n";
+        exit($ok ? 0 : 1);
+    ' "$1"
 }
 
+# No open of the capture's pipe may wait for another process: one that ends
+# first would leave this shell waiting forever. Fd 4 opens both ends, which
+# never waits, so the read end (3) and the write end (5) then open at once.
+# The reader takes fd 3 as its stdin; fd 5 stays open for with_module_stderr.
 start_module_stderr() {
     [ -n "$CORTADO_STDERR_CAPTURE" ] || return 0
     local dir="$CORTADO_STDERR_CAPTURE"
-    (
-        umask 077
-        if ! capture_module_stderr "$dir"; then
-            cat > /dev/null
-            exit 1
-        fi
-    ) 2>/dev/null < "$dir/pipe" &
-    CORTADO_STDERR_READER=$!
+    # An open of a missing path would create a file, so require the pipe.
+    [ -p "$dir/pipe" ] || return 0
+    { exec 4<>"$dir/pipe"; } 2>/dev/null || return 0
+    # shellcheck disable=SC2094 # Two ends of one FIFO, not a file.
+    if { exec 3<"$dir/pipe" 5>|"$dir/pipe"; } 2>/dev/null && { : >|"$dir/done"; } 2>/dev/null; then
+        (
+            umask 077
+            capture_module_stderr "$dir"
+        ) <&3 3<&- 4>&- 5>&- >/dev/null 2>&1 &
+        CORTADO_STDERR_READER=$!
+    else
+        { exec 5>&-; } 2>/dev/null
+    fi
+    { exec 3<&- 4>&-; } 2>/dev/null
 }
 
 # stop_module_stderr - stop the reader and everything it started (dd, or tee,
@@ -347,6 +362,7 @@ start_module_stderr() {
 stop_module_stderr() {
     local reader="$CORTADO_STDERR_READER" tree members pid ppid grew
     [ -n "$reader" ] || return 0
+    { exec 5>&-; } 2>/dev/null
     kill -STOP "$reader" 2>/dev/null || :
     members=" $reader "
     tree=$(ps -A -o pid= -o ppid= 2>/dev/null) || tree=
@@ -371,6 +387,9 @@ log_module_stderr() {
     local module_name="$1" dir="$CORTADO_STDERR_CAPTURE" reader="$CORTADO_STDERR_READER"
     [ -n "$reader" ] || return 0
     local status=0
+    # Close this shell's write end and say the command has returned.
+    { exec 5>&-; } 2>/dev/null
+    { echo >|"$dir/done"; } 2>/dev/null
     wait "$reader" 2>/dev/null || status=$?
     CORTADO_STDERR_READER=
     [ "$status" -eq 0 ] || return 0
@@ -389,32 +408,17 @@ log_module_stderr() {
     log_debug "$diagnostics"
 }
 
-# with_module_stderr <target> <command...> - run the command in this shell with
-# its stderr in <target>. Opening the debug capture's FIFO for writing blocks
-# until start_module_stderr's reader opens the other end, and that open can
-# fail: bash 3.2 does not restart it when a child exits meanwhile (EINTR), and
-# a removed or unwritable pipe refuses it. A failed open would skip the command
-# and leave the reader waiting forever for a writer, so retry it, and otherwise
-# release the reader and run the command without the capture. A pipe that
-# cannot be read (mode 200) fails the reader's own open instead, and then the
-# write open would wait forever for a reader, so it is never attempted.
+# with_module_stderr <command...> - run the command in this shell with its
+# stderr in the capture that start_module_stderr opened, or discarded when
+# there is none or its reader has ended (a write would raise SIGPIPE). The
+# command inherits no other copy of the write end: exec closes fd 5 for good,
+# where Bash 3.2 keeps an inheritable copy for 5>&-.
 with_module_stderr() {
-    local _cms_target="$1" _cms_opened=false _cms_try _cms_status=0
-    shift
-    if [ -z "$CORTADO_STDERR_READER" ]; then
-        "$@" 2>|"$_cms_target"
-        return
+    if [ -n "$CORTADO_STDERR_READER" ] && kill -0 "$CORTADO_STDERR_READER" 2>/dev/null; then
+        { exec 5>&-; "$@"; } 2>&5
+    else
+        "$@" 2>/dev/null
     fi
-    for _cms_try in 1 2 3; do
-        [ -p "$_cms_target" ] && [ -r "$_cms_target" ] || break
-        { { _cms_opened=true; "$@"; } 2>|"$_cms_target"; } 2>/dev/null || _cms_status=$?
-        [ "$_cms_opened" = false ] || return "$_cms_status"
-        _cms_status=0
-    done
-    # KILL, because a TERM that lands while the new reader still holds
-    # main's TERM trap is deferred and then dropped when the subshell resets it.
-    stop_module_stderr
-    "$@" 2>/dev/null
 }
 
 cleanup_module_stderr() {
@@ -437,14 +441,14 @@ cleanup_module_stderr() {
 # The fallback helpers are invoked by the sourced modules.
 # shellcheck disable=SC2329
 load_modules() {
-    local stderr_file="$1" module_file module_name
+    local module_file module_name
 
     # Fallbacks for incomplete installations. utils.sh normally defines these.
     log_debug() { :; }
     if [ -f "$MODULES_DIR/utils.sh" ]; then
         start_module_stderr
         # shellcheck source=/dev/null
-        with_module_stderr "$stderr_file" . "$MODULES_DIR/utils.sh"
+        with_module_stderr . "$MODULES_DIR/utils.sh"
         log_module_stderr utils
     else
         CACHE_DIR="$CLAUDE_CONFIG_DIR/cortado-cache"
@@ -475,7 +479,7 @@ load_modules() {
         if [ "$module_name" = payload.sh ] && [ -f "$MODULES_DIR/utils.sh" ]; then continue; fi
         start_module_stderr
         # shellcheck source=/dev/null
-        with_module_stderr "$stderr_file" . "$module_file"
+        with_module_stderr . "$module_file"
         log_module_stderr "${module_name%.sh}"
     done
 }
@@ -1032,10 +1036,10 @@ main() {
 
     # Keep a private capture for sequential source and run calls. Flush it in
     # the caller after each call so log entries are available when main returns.
-    local module_stderr=/dev/null
     CORTADO_STDERR_CAPTURE=
     CORTADO_STDERR_READER=
-    if [ "${DEBUG_MODE:-false}" = "true" ]; then
+    # The capture's reader is perl. Without it, capture nothing.
+    if [ "${DEBUG_MODE:-false}" = "true" ] && command -v perl >/dev/null 2>&1; then
         if CORTADO_STDERR_CAPTURE=$(create_module_stderr "${TMPDIR:-/tmp}") ||
             CORTADO_STDERR_CAPTURE=$(create_module_stderr "$CLAUDE_CONFIG_DIR"); then
             trap cleanup_module_stderr EXIT
@@ -1044,10 +1048,9 @@ main() {
             trap "trap '' TERM INT HUP; exit 143" TERM
             trap "trap '' TERM INT HUP; exit 130" INT
             trap "trap '' TERM INT HUP; exit 129" HUP
-            module_stderr="$CORTADO_STDERR_CAPTURE/pipe"
         fi
     fi
-    load_modules "$module_stderr"
+    load_modules
     if [ "${DEBUG_MODE:-false}" = "true" ] && [ "${CONFIG_REFUSALS[0]+set}" ]; then
         local refused_config
         for refused_config in "${CONFIG_REFUSALS[@]}"; do
@@ -1077,11 +1080,11 @@ main() {
         input=
     fi
     while [[ "$input" == *$'\n' ]]; do input=${input%$'\n'}; done
-    with_payload_context render_statusline "$module_stderr" "$input" <<< "$input"
+    with_payload_context render_statusline "$input" <<< "$input"
 }
 
 render_statusline() {
-    local module_stderr="$1" input="$2" current_dir="${CTX_CURRENT_DIR:-}"
+    local input="$1" current_dir="${CTX_CURRENT_DIR:-}"
 
     # Load per-directory config if it exists
     # This allows project-specific statusline customization
@@ -1172,7 +1175,7 @@ render_statusline() {
             # Reap the capture reader before anything else forks, so a reader
             # killed after a failed capture open leaves no job notice on stderr.
             local module_rc=0
-            output=$(with_module_stderr "$module_stderr" run_module "$module" "$current_dir" "$input") ||
+            output=$(with_module_stderr run_module "$module" "$current_dir" "$input") ||
                 module_rc=$?
             log_module_stderr "$module"
             if [ "$module_rc" -ne 0 ]; then

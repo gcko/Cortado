@@ -630,6 +630,82 @@ fi
 assert_eq 'A render stopped with TERM mid-capture exits with 143' 143 "$group_rc"
 assert_eq 'A render stopped with TERM mid-capture leaves no reader pipeline' '' "$group_left"
 
+# A process that outlives the render and keeps a module's stderr open must not
+# keep the render waiting for the capture's end of file (#106).
+HOLDER_TREE="$TEST_BASE/holding-module"
+mkdir -m 700 "$HOLDER_TREE"
+cp "$PROJECT_ROOT/cortado.sh" "$PROJECT_ROOT/cortado.conf" "$HOLDER_TREE/" || exit 1
+cp -R "$PROJECT_ROOT/modules" "$PROJECT_ROOT/lib" "$HOLDER_TREE/" || exit 1
+cat > "$HOLDER_TREE/modules/holdmod.sh" <<'EOF'
+# @cortado-module holdmod
+# @default true
+# @args none
+# @platforms darwin,linux
+module_holdmod() {
+    # The holder keeps stderr only: fds 6 and 7 are the payload parser's.
+    printf '%s\n' 'before the holder' >&2
+    perl -MPOSIX=setsid -e '
+        setsid();
+        open(my $pid, ">", $ARGV[0]) or exit 1;
+        print {$pid} "$$\n";
+        close($pid);
+        sleep 60;
+    ' "$CLAUDE_CONFIG_DIR/holder.pid" > /dev/null 6<&- 7>&- &
+    local i
+    for ((i = 0; i < 200; i++)); do
+        [ ! -s "$CLAUDE_CONFIG_DIR/holder.pid" ] || break
+        sleep 0.02
+    done
+    printf '%s\n' 'after the holder' >&2
+    printf '%s\n' held
+}
+EOF
+holding_config="$(mktemp -d "$TEST_BASE/holding.XXXXXX")"
+printf '%s\n' 'LAYOUT_MODE="none"' 'MODULE_ORDER="holdmod,model"' 'DEBUG_MODE=true' > "$holding_config/cortado.conf"
+chmod 600 "$holding_config/cortado.conf" || exit 1
+render_group "$HOLDER_TREE" "$holding_config" 20
+# The holder left the render's group. It is still running if nothing waited for it.
+if kill -KILL "$(cat "$holding_config/holder.pid" 2>/dev/null)" 2>/dev/null; then
+    pass 'The holder was still running after the render'
+else
+    fail 'The holder was still running after the render'
+fi
+assert_eq 'A held capture does not hang the debug render' 0 "$group_rc"
+assert_eq 'A held capture prints only the line' 'held | 🤖 Opus' "$group_out"
+assert_eq 'A held capture keeps the render stderr quiet' '' "$group_err"
+assert_eq 'A held capture leaves no render process behind' '' "$group_left"
+holding_log=$(cat "$holding_config/cortado.log" 2>/dev/null)
+assert_contains 'A held capture logs what was written before the holder' 'holdmod: before the holder' "$holding_log"
+assert_contains 'A held capture logs what was written after the holder' 'holdmod: after the holder' "$holding_log"
+
+# A reader that ends before the write end opens must not leave the render
+# waiting in that open (#106). Force it: end each reader as soon as it starts.
+ENDED_TREE="$TEST_BASE/ended-reader"
+mkdir -m 700 "$ENDED_TREE"
+cp "$PROJECT_ROOT/cortado.sh" "$PROJECT_ROOT/cortado.conf" "$ENDED_TREE/" || exit 1
+cp -R "$PROJECT_ROOT/modules" "$PROJECT_ROOT/lib" "$ENDED_TREE/" || exit 1
+cat > "$ENDED_TREE/modules/aaa-end-readers.sh" <<'EOF'
+end_reader() {
+    [ "$1" = 'CORTADO_STDERR_READER=$!' ] || return 0
+    : > "$CLAUDE_CONFIG_DIR/forced"
+    kill -KILL "$!"
+    wait "$!" 2>/dev/null
+}
+set -T
+trap 'end_reader "$BASH_COMMAND"' DEBUG
+EOF
+# A later source that writes to stderr, which must not raise SIGPIPE.
+printf '%s\n' 'printf "%s\\n" "a source diagnostic" >&2' > "$ENDED_TREE/modules/zz-diagnostic.sh" || exit 1
+ended_config="$(mktemp -d "$TEST_BASE/ended.XXXXXX")"
+printf '%s\n' 'LAYOUT_MODE="none"' 'MODULE_ORDER="model"' 'DEBUG_MODE=true' > "$ended_config/cortado.conf"
+chmod 600 "$ended_config/cortado.conf" || exit 1
+render_group "$ENDED_TREE" "$ended_config" 20
+if [ -e "$ended_config/forced" ]; then pass 'The early reader exit was forced'
+else fail 'The early reader exit was not forced'; fi
+assert_eq 'A reader that ends before the pipe opens does not hang the debug render' 0 "$group_rc"
+assert_eq 'A reader that ends early still prints the line' '🤖 Opus' "$group_out"
+assert_eq 'A reader that ends early keeps the render stderr quiet' '' "$group_err"
+
 # A failing module's stderr and its exit status both reach the debug log.
 FAILING_TREE="$TEST_BASE/failing-module"
 mkdir -m 700 "$FAILING_TREE"
