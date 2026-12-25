@@ -57,6 +57,8 @@ Cortado/
 ├── .shellcheckrc       # ShellCheck policy (see Testing)
 ├── demo.tape, demo.gif # VHS script and the README demo it renders (`vhs demo.tape`)
 ├── docs/               # User guides: install, configuration, custom modules, troubleshooting, migration
+├── .github/workflows/  # ci.yml (pull requests and main) and release.yml (publishes a release)
+├── .github/scripts/    # release.sh: build, draft, verify and publish, used by release.yml and the cortado-release skill
 ├── CHANGELOG.md        # Release history; the README keeps only the latest release
 └── README.md           # Short user entry point that links into docs/
 ```
@@ -217,6 +219,7 @@ A check that fails intermittently goes into `tests/flaky.txt` and is turned off 
 /bin/bash tests/test_config_data.sh     # the KEY=VALUE parser, typed keys, Bash opt-in, --migrate --dry-run
 /bin/bash tests/test_install_update.sh  # installer update flags, runtime copy, migration
 /bin/bash tests/test_doctor.sh          # cortado doctor: each check broken on purpose, read-only, no network
+/bin/bash tests/test_release.sh         # release.sh and release.yml, with a faked GitHub: who may release, same bytes everywhere, retries
 /bin/bash tests/test_burndown_load.sh   # the burndown skill's load control, with faked machine readings
 /bin/bash tests/run-suites.sh           # all suites in parallel, or the suites named as arguments
 /bin/bash tests/run-jq-variants.sh      # all suites with Homebrew jq, then the JSON suites with Apple jq on macOS
@@ -243,7 +246,7 @@ DEBUG_MODE="true"  # In config
 
 ## Pre-PR Checks
 
-[Cortado's GitHub Actions workflow](.github/workflows/ci.yml) runs on every pull request and on pushes to `main`. It checks macOS system Bash 3.2 with Homebrew and Apple jq, and Ubuntu. Each suite runs under a 300 s limit. The timing steps run before the suites, so they time a quiet runner. On Ubuntu the default-render timing (60 samples) blocks above p95 200 ms, a regression guard, except while `ci:render-p95` is quarantined in `tests/flaky.txt` (then it is reported only). Ubuntu's runner measures 66-130 ms (152 ms on its slowest host type); the macOS runner swings between about 134 and 462 ms on the same code, so its default-render timing is informational (owner decision, 2026-11-26, on #94). A second series of 60 renders while a weather request hangs, and the warm all-modules timing, are reported but do not gate. The ShellCheck comparison runs once, in the macOS Homebrew job, with Homebrew's ShellCheck (the version a developer Mac runs): lint results don't depend on the OS, and Ubuntu's older packaged ShellCheck counts indirectly called functions as SC2317, so its counts would not match the local check. Windows is not supported (owner decision, 2026-11-25, on #24), so CI does not run it. Releases follow the `cortado-release` skill.
+[Cortado's GitHub Actions workflow](.github/workflows/ci.yml) runs on every pull request and on pushes to `main`. It checks macOS system Bash 3.2 with Homebrew and Apple jq, and Ubuntu. Each suite runs under a 300 s limit. The timing steps run before the suites, so they time a quiet runner. On Ubuntu the default-render timing (60 samples) blocks above p95 200 ms, a regression guard, except while `ci:render-p95` is quarantined in `tests/flaky.txt` (then it is reported only). Ubuntu's runner measures 66-130 ms (152 ms on its slowest host type); the macOS runner swings between about 134 and 462 ms on the same code, so its default-render timing is informational (owner decision, 2026-11-26, on #94). A second series of 60 renders while a weather request hangs, and the warm all-modules timing, are reported but do not gate. The ShellCheck comparison runs once, in the macOS Homebrew job, with Homebrew's ShellCheck (the version a developer Mac runs): lint results don't depend on the OS, and Ubuntu's older packaged ShellCheck counts indirectly called functions as SC2317, so its counts would not match the local check. Windows is not supported (owner decision, 2026-11-25, on #24), so CI does not run it. Releases are built and published by [`release.yml`](.github/workflows/release.yml), driven by the `cortado-release` skill.
 
 The `CI result` job is the one check for the `main` ruleset to require. It needs every test job, always runs, and fails unless each succeeded (`tests/ci-required-result.sh`), so a new test job belongs in its `needs` list. The Apple jq job always completes, but on a pull request it skips its suites when `tests/ci-apple-jq.sh` finds that no changed file can affect them: docs (other than `docs/custom-modules.md`, whose recipe a suite runs), Markdown outside `lib/`, `modules/`, `tests/` and `.github/`, `.claude/`, the licence files, the demo, and suites not listed in `tests/jq-suites.txt`. Any other path, a push to `main`, or a change list it cannot determine runs them. A suite that starts reading a repository file on that skip list needs that file added to the script. The Homebrew jq job caches its ShellCheck binary under a key naming the runner image; only pushes to `main` write the cache and only pull requests read it.
 
@@ -254,7 +257,7 @@ Run the local checks below from the repository root before opening a pull reques
 /bin/bash tests/run-suites.sh && echo "tests: all green"
 
 # 2. Bash syntax on every shipped and test script
-for f in *.sh lib/*.sh modules/*.sh tests/*.sh tests/lib/*.sh; do /bin/bash -n "$f" || echo "SYNTAX: $f"; done
+for f in *.sh lib/*.sh modules/*.sh tests/*.sh tests/lib/*.sh .github/scripts/*.sh; do /bin/bash -n "$f" || echo "SYNTAX: $f"; done
 
 # 3. ShellCheck: no more findings than the merge base had
 /bin/bash <<'BASH'
@@ -268,7 +271,7 @@ sc() (
     cd "$1" || exit 1
     shopt -s nullglob
     local_status=0
-    shellcheck -f json *.sh lib/*.sh modules/*.sh tests/*.sh tests/lib/*.sh > "$2" || local_status=$?
+    shellcheck -f json *.sh lib/*.sh modules/*.sh tests/*.sh tests/lib/*.sh .github/scripts/*.sh > "$2" || local_status=$?
     if [ "$local_status" -gt 1 ]; then
         cat "$2" >&2
         exit "$local_status"
@@ -308,7 +311,7 @@ A FAIL or SYNTAX line, or a failed ShellCheck comparison, blocks the pull reques
 
 ## Versioning and Releases
 
-`VERSION` is the single source of truth, and only a release changes it. The README version badge, the README footer, the README "What's New" section (with the release also added to `CHANGELOG.md`) and the version assertion in `tests/test_config_cli.sh` follow it in the same release commit. Releases are `vX.Y.Z` tags on `gcko/Cortado` with a GitHub Release. The installer reads `releases/latest` from `gcko/Cortado`, which is also the `update` module's default `UPDATE_REPO`. The `cortado-release` skill owns the release procedure.
+`VERSION` is the single source of truth, and only a release changes it. The README version badge, the README footer, the README "What's New" section (with the release also added to `CHANGELOG.md`) and the version assertion in `tests/test_config_cli.sh` follow it in the same release commit. Releases are `vX.Y.Z` tags on `gcko/Cortado` with a GitHub Release. The installer reads `releases/latest` from `gcko/Cortado`, which is also the `update` module's default `UPDATE_REPO`. Merging `release/vX.Y.Z` starts `.github/workflows/release.yml`, which builds the files from the merge commit, attests their provenance and drafts the Release. It publishes only after the owner creates the tag through the `cortado-release` skill, which owns the procedure. No workflow creates a tag, and nothing is drafted from a pull request, a fork or a branch other than `main`. A manual run of the workflow is always a dry run.
 
 The local clone may carry `v1.x` tags inherited from pstuart/Barista that do not exist on `gcko/Cortado` and are not ancestors of `main`. Read release tags from the remote (`git ls-remote --tags origin`), never from `git tag -l`.
 
@@ -320,7 +323,7 @@ Review depth follows risk, not size.
 |---|---|---|
 | Self-verify | Docs, comments, tests only, or a display tweak that adds no input, config key or file write | The author's own read of the diff and the Pre-PR Checks |
 | Two lenses plus an arbiter | Everything else (the default) | Two independent reviewers, then an arbiter that reproduces each finding |
-| Full adversarial | Config loading and sourcing (`load_config`, `load_config_safe`, the config-tui writer and allowlists), credential handling (`.credentials.json`, the OAuth token), any network call (`curl` in rate-limits, weather, network, update, the installer's download), anything `install.sh` writes to `settings.json` or deletes, cache and history file permissions | Reviewers who try to break it, with mutation tests of every new guard |
+| Full adversarial | Config loading and sourcing (`load_config`, `load_config_safe`, the config-tui writer and allowlists), credential handling (`.credentials.json`, the OAuth token), any network call (`curl` in rate-limits, weather, network, update, the installer's download), anything `install.sh` writes to `settings.json` or deletes, the release workflow and `.github/scripts/release.sh`, cache and history file permissions | Reviewers who try to break it, with mutation tests of every new guard |
 
 A layer that nothing calls yet is reviewed together with the layer that makes it reachable, at the higher of their tiers.
 
@@ -389,4 +392,4 @@ The installer (`install.sh`) provides:
 
 `./install.sh --check-update`, `./install.sh --check`, and `./install.sh --update` exit with status 1 and print `Could not determine the latest version` if they cannot find a release.
 
-Archive updates download the tagged Release's `SHA256SUMS` and `Cortado-source.zip` assets. Each download has a 5-second connection deadline and a 60-second total deadline. The installer verifies the published SHA-256 before extracting the archive. An unavailable checksum or a mismatch aborts the update before any files are replaced. The `cortado-release` skill publishes both assets, along with `get-cortado.sh`, which is also listed in `SHA256SUMS`.
+Archive updates download the tagged Release's `SHA256SUMS` and `Cortado-source.zip` assets. Each download has a 5-second connection deadline and a 60-second total deadline. The installer verifies the published SHA-256 before extracting the archive. An unavailable checksum or a mismatch aborts the update before any files are replaced. The release workflow publishes both assets, along with `get-cortado.sh`, which is also listed in `SHA256SUMS`, and attests all three. The installer does not check the attestation.
