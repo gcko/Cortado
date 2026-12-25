@@ -77,7 +77,7 @@ for path in .github/workflows/ci.yml tests/run-jq-variants.sh tests/run-suites.s
     cortado.sh cortado.conf install.sh get-cortado.sh VERSION lib/doctor.sh modules/payload.sh \
     modules/context.sh modules/new.sh tests/test_payload_parse.sh tests/test_update.sh \
     docs/custom-modules.md something-unknown modules/notes.md lib/notes.md tests/notes.md \
-    .github/notes.md; do
+    .github/notes.md tests/test_fixtures/helper.sh; do
     expect true "$path"
 done
 expect false README.md docs/install.md
@@ -139,13 +139,15 @@ done
 # job <id>: that job's lines.
 job() {
     awk -v id="  $1:" '/^jobs:/ { jobs = 1; next }
-        jobs && /^  [^ #]/ { on = ($0 == id); next }
+        jobs && /^  [^ #]/ { on = (index($0, id) == 1); next }
         on' "$WORKFLOW"
 }
-ids=$(awk '/^jobs:/ { jobs = 1; next } jobs && /^  [A-Za-z0-9_-]+:$/ { sub(/:$/, "", $1); print $1 }' "$WORKFLOW")
+# Every job header, with or without a trailing comment.
+ids=$(awk '/^jobs:/ { jobs = 1; next } jobs && /^  [^ #]/ { sub(/:.*/, ""); print $1 }' "$WORKFLOW")
 gate=$(job required)
 assert_eq 'the gate job has a fixed name' '    name: CI result' "$(printf '%s\n' "$gate" | grep -x '    name: .*')"
-assert_eq 'the gate job always runs' '    if: always()' "$(printf '%s\n' "$gate" | grep -x '    if: .*')"
+assert_eq 'the gate job always runs, and no step in it is conditional' '    if: always()' \
+    "$(printf '%s\n' "$gate" | grep -E '^ *(- )?if:')"
 needs=" $(printf '%s\n' "$gate" | sed -n 's/^    needs: \[\(.*\)\]$/\1/p' | tr ',' ' ') "
 needs=$(printf '%s' "$needs" | tr -s ' ')
 for id in $ids; do
@@ -164,6 +166,29 @@ assert_eq 'every action is pinned to a full commit id with its version' '' \
 step() {
     awk -v name="      - name: $1" '/^      - / { on = ($0 == name) } /^  [^ ]/ { on = 0 } on' "$WORKFLOW"
 }
+# Only an explicit run=false skips: the Homebrew job has no decision at all.
+assert_eq 'the macOS suites run unless the decision is run=false' \
+    "        if: \${{ !cancelled() && steps.tools.outcome == 'success' && runner.os == 'macOS' && steps.scope.outputs.run != 'false' }}" \
+    "$(step "Run the suites with macOS system Bash and \${{ matrix.jq == 'apple' && 'Apple' || 'Homebrew' }} jq" | grep -E '^ *if:')"
+assert_eq 'the Ubuntu suites run whenever the tools are there' \
+    "        if: \${{ !cancelled() && steps.tools.outcome == 'success' && runner.os != 'macOS' }}" \
+    "$(step 'Run all suites' | grep -E '^ *if:')"
+scope_step=$(step 'Decide whether the Apple jq suites must run')
+assert_eq 'the decision gets the real event name' '          EVENT_NAME: ${{ github.event_name }}' \
+    "$(printf '%s\n' "$scope_step" | grep -F 'EVENT_NAME:')"
+assert_eq 'the decision passes that event name on' \
+    '        run: /bin/bash tests/ci-apple-jq.sh "$EVENT_NAME" "$BASE_SHA" >> "$GITHUB_OUTPUT"' \
+    "$(printf '%s\n' "$scope_step" | grep -E '^ *run:')"
+# A tolerated failure reads as success, so only the cache and timing steps may.
+tolerated=$(awk '/^ *#/ { next }
+    /^  [^ ]/ { name = $0; sub(/^ +/, "", name) }
+    /^      - / { name = $0; sub(/^      - (name: )?/, "", name) }
+    /continue-on-error/ { value = $0; sub(/.*continue-on-error[^:]*: */, "", value); print name "|" value }' "$WORKFLOW")
+assert_eq 'only the cache and timing steps continue on error' \
+    "$(printf '%s\n' 'Restore the cached ShellCheck|true' 'Save the ShellCheck cache|true' \
+        "Record default render p50 and p95|\${{ runner.os != 'Linux' }}" \
+        'Record warm all-modules render p50 and p95|true')" \
+    "$tolerated"
 assert_contains 'only a pull request restores the cached ShellCheck' \
     "github.event_name == 'pull_request'" "$(step 'Restore the cached ShellCheck')"
 assert_contains 'only a push to main saves the ShellCheck cache' \

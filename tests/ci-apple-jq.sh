@@ -34,6 +34,8 @@ changed=$(git diff --no-renames --name-only "$merge_base" HEAD) || decide true "
 
 while IFS= read -r path; do
     case "$path" in
+        # A case * also matches "/", so take nested paths before the suites.
+        tests/*/*) decide true "$path changed" ;;
         tests/test_*.sh)
             # A suite counts when the Apple pass runs it.
             if awk -v name="${path#tests/}" '$1 == name { found = 1 } END { exit !found }' "$list"; then
