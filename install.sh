@@ -2022,7 +2022,7 @@ restore_saved_statusline() {
     else
         print_warning "Could not restore statusLine config"
     fi
-    if statusline_saved_note "$BACKUP_MANIFEST"; then
+    if statusline_saved_note "$BACKUP_MANIFEST" "$SETTINGS_FILE"; then
         print_info "$REPLY"
     fi
     return 1
@@ -2055,7 +2055,7 @@ remove_cortado_statusline() {
 keep_statusline() {
     statusline_keep_reason "$1"
     print_warning "Left statusLine in settings.json as it is: $REPLY"
-    statusline_saved_note "$BACKUP_MANIFEST" || return 1
+    statusline_saved_note "$BACKUP_MANIFEST" "$SETTINGS_FILE" || return 1
     print_info "$REPLY"
 }
 

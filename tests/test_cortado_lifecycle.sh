@@ -826,7 +826,7 @@ backed_up_case() {
     cp "$manifest" "$root/manifest.before"
 }
 restore() { STDIN_TEXT="${1-1\\ny\\n}" run "$REPO_ROOT/install.sh" --uninstall --no-color --no-emoji; }
-CALLS='it still calls Cortado and will stop working without it'
+CALLS='it mentions Cortado and may stop working without it'
 NOT_DIRECTLY='it does not run Cortado directly'
 RESTORES='1) Restore previous statusline from backup'
 KEEPS='1) Remove Cortado and keep your current statusline (nothing is restored over it)'
@@ -865,13 +865,13 @@ calls='{"command":"~/bin/mine --base /x/cortado.sh","type":"command"}'
 backed_up_case "{\"statusLine\":$calls}"
 restore '2\n'
 assert_eq 'option 2 keeps a line that also calls Cortado' "$calls" "$(statusline "$settings")"
-assert_contains 'option 2 says that line will stop working' "$CALLS" "$out"
+assert_contains 'option 2 says that line may stop working' "$CALLS" "$out"
 assert_contains 'option 2 names the backup' "$manifest" "$out"
 backed_up_case "{\"statusLine\":$calls}"
 mv "$manifest" "$root/moved.json"
 restore ''
 assert_eq 'uninstall with no backup keeps a line that also calls Cortado' "$calls" "$(statusline "$settings")"
-assert_contains 'uninstall with no backup says that line will stop working' "$CALLS" "$out"
+assert_contains 'uninstall with no backup says that line may stop working' "$CALLS" "$out"
 backed_up_case '{"statusLine":{"type":"command","command":"~/.local/bin/cortado"}}'
 restore '2\n'
 assert_eq 'option 2 removes the cortado command line' '{}' "$(jq -c . "$settings")"
@@ -1051,6 +1051,12 @@ assert_contains 'cortado uninstall names the backup' "$manifest" "$out"
 assert_eq 'the backup cortado uninstall names holds the earlier line' "$first" \
     "$(jq -cS .settings_statusline "$manifest" 2>/dev/null)"
 
+# Once the earlier line is back, a second uninstall must not say it is not.
+backed_up_case "{\"statusLine\":$first}"
+restore
+assert_eq 'uninstall with the earlier line already back leaves it' "$first" "$(statusline "$settings")"
+assert_not_contains 'uninstall does not say a line that is already back was not put back' 'was not put back' "$out"
+
 # Homebrew: the same rule, and the same pointer to the backup.
 brew_case() {
     new_case
@@ -1082,6 +1088,9 @@ for body in '{"statusLine":' '{"statusLine":null}' '{"statusLine":"/x/cortado.sh
 done
 brew_case "$first"
 assert_eq 'Homebrew uninstall restores over its own cortado command' "$first" "$(statusline "$settings")"
+run "$brew/bin/cortado" uninstall
+assert_eq 'a second Homebrew uninstall leaves the restored line' "$first" "$(statusline "$settings")"
+assert_not_contains 'a second Homebrew uninstall does not say it was not put back' 'was not put back' "$out"
 brew_case null 'echo mine'
 assert_not_contains 'Homebrew uninstall with no saved line names none' 'Your earlier statusLine' "$out"
 

@@ -227,17 +227,20 @@ _statusline_is_cortado_link() {
 # statusline_keep_reason <kind>: set REPLY to why uninstall leaves a statusLine.
 statusline_keep_reason() {
     case "$1" in
-        mixed) REPLY="it still calls Cortado and will stop working without it" ;;
+        mixed) REPLY="it mentions Cortado and may stop working without it" ;;
         unreadable) REPLY="the file could not be read" ;;
         *) REPLY="it does not run Cortado directly" ;;
     esac
 }
 
-# statusline_saved_note <manifest>
+# statusline_saved_note <manifest> <settings_file>
 # Set REPLY to where the statusLine from before Cortado is kept, for a message
-# that says it was not put back. Fails when the backup holds none: a reinstall
-# saves Cortado's own line, which is not an earlier one.
+# that says it was not put back. Fails when the backup holds none (a reinstall
+# saves Cortado's own line, which is not an earlier one), or when that line is
+# already the current one, as after an uninstall that restored it.
 statusline_saved_note() {
+    if jq -es '.[0].settings_statusline != null and .[0].settings_statusline == .[1].statusLine' \
+        "$1" "$2" >/dev/null 2>&1; then return 1; fi
     statusline_kind "$1" settings_statusline
     case "$REPLY" in
         other|mixed) REPLY="Your earlier statusLine was not put back. It is saved as settings_statusline in $1" ;;
@@ -463,7 +466,7 @@ _cortado_homebrew_uninstall() {
     elif [ "$kind" != cortado ]; then
         statusline_keep_reason "$kind"
         printf 'Left statusLine in %s as it is: %s.\n' "$settings" "$REPLY"
-        if statusline_saved_note "$manifest"; then
+        if statusline_saved_note "$manifest" "$settings"; then
             printf '%s\n' "$REPLY"
         fi
     else
