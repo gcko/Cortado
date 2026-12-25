@@ -105,9 +105,9 @@ module_git() {
     }
 
     # A workspace outside a repository has no Git segment to format.
-    get_icon_reply "${GIT_ICON:-🌿}" "GIT:"; icon=$REPLY
+    get_icon_reply "${GIT_ICON:-${_THEME_NO_ICON-🌿}}" "GIT:"; icon=$REPLY
     if [ "$show_file_count" = "true" ]; then
-        get_icon_reply "${GIT_FILE_ICON:-📝}" ""; file_icon=$REPLY
+        get_icon_reply "${GIT_FILE_ICON:-${_THEME_NO_ICON-📝}}" ""; file_icon=$REPLY
     fi
     local cache_key=""
     local use_cache=false
@@ -257,6 +257,8 @@ ${git_porcelain}"
             if [ -n "$count_display" ]; then
                 if [ -n "$file_icon" ]; then
                     result="$result $file_icon $count_display"
+                elif [ "${USE_ICONS:-true}" = "true" ]; then
+                    result="$result $count_display"
                 else
                     result="$result $count_display files"
                 fi
@@ -267,5 +269,11 @@ ${git_porcelain}"
     # Return to original directory (best-effort; the result must still print)
     cd "$orig_dir" 2>/dev/null || true
 
+    # A theme without icons leaves the space that would follow one, and a bare
+    # "--" would not say what is missing.
+    if [ -z "$icon" ]; then
+        result=${result# }
+        case "$result" in --*|'[--]'*) result="git $result" ;; esac
+    fi
     echo "$result"
 }

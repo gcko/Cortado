@@ -115,7 +115,7 @@ Cortado/
 All settings are documented with comments. Key settings:
 - `SEPARATOR` - Character(s) between modules (default: `" | "`)
 - `DISPLAY_MODE` - `"normal"`, `"compact"`, or `"verbose"`
-- `COLOR_THEME` - `"default"` or `"monochrome"`
+- `COLOR_THEME` - `"default"`, `"minimal"`, `"vibrant"`, `"nerd"` or `"monochrome"`
 - `USE_ICONS` - Enable/disable emoji icons
 - `STATUS_STYLE` - `"emoji"`, `"ascii"`, or `"dots"`
 - `MODULE_*` - Enable/disable individual modules
@@ -123,7 +123,12 @@ All settings are documented with comments. Key settings:
 
 ## Color Themes
 
-`apply_theme()` in `utils.sh` fills unset indicator and icon variables after config loading. The `default` theme uses the shipped display settings. The `monochrome` theme sets `STATUS_STYLE=ascii` and `USE_ICONS=false` to show ASCII labels and status indicators. See `docs/configuration.md` for compatibility with older theme values.
+`apply_theme()` in `utils.sh` fills unset indicator and icon variables after config loading, so a value set in any config or the environment wins over the theme. The `default` theme uses the shipped display settings. The `monochrome` theme sets `STATUS_STYLE=ascii` and `USE_ICONS=false` to show ASCII labels and status indicators. `minimal`, `vibrant` and `nerd` have their own tables there, and `docs/configuration.md` shows each look. `tests/test_themes.sh` compares whole lines.
+
+- The packaged `cortado.conf` lists each `*_ICON` it documents and `STATUS_GREEN/YELLOW/ORANGE/RED` as a comment. An active line there would hide the themes. The progress bar settings stay active, because the installer writes them too, so a theme replaces a bar setting equal to the shipped value.
+- `minimal` has no icon for some segments. A module whose segment reads without one writes `${GIT_ICON:-${_THEME_NO_ICON-🌿}}`: `minimal` sets `_THEME_NO_ICON` to nothing, and the module then prints no leading space and names a missing reading (`directory --`). A module that prints a bare number gets a short word in the `minimal` table instead.
+- A new module's icon needs a row in the `minimal` and `nerd` tables. `vibrant` keeps the module's emoji unless its table says otherwise.
+- Each theme's four status marks are different, not empty, and hold no space. A `nerd` status mark or bar cell must be ordinary Unicode, so it reads without a Nerd Font.
 
 ## Module Structure
 
@@ -219,6 +224,7 @@ Run a test render through `bounded_bash` (`tests/lib/bounded.sh`), so a stall fa
 A check that fails intermittently goes into `tests/flaky.txt` and is turned off (skipped with a `SKIP (flaky)` line) until its tracking issue is fixed; `CORTADO_RUN_FLAKY=1` runs it anyway.
 ```bash
 /bin/bash tests/test_utils.sh           # utils.sh helpers
+/bin/bash tests/test_themes.sh          # each theme's lines, and what overrides a theme
 /bin/bash tests/test_rate_limits.sh     # rate-limit parsers/backoff
 /bin/bash tests/test_platform.sh        # CORTADO_OS, @platforms skipping, BSD/GNU helpers
 /bin/bash tests/test_config_cli.sh      # cortado config CLI and Barista migration

@@ -144,9 +144,9 @@ module_docker() {
 
     if [ "$show_status" = "true" ] && [ "$running" != "--" ]; then
         if [ "$running" -gt 0 ]; then
-            get_icon_reply '🟢' '[OK]'
+            get_icon_reply "${_THEME_DOCKER_ON:-🟢}" '[OK]'
         else
-            get_icon_reply '⚪' '[-]'
+            get_icon_reply "${_THEME_DOCKER_OFF:-⚪}" '[-]'
         fi
         result="$result $REPLY"
     fi

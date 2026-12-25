@@ -19,6 +19,7 @@ test_rate_limits_credentials.sh
 test_rate_limits_payload.sh
 test_status_render.sh
 test_ascii_mode.sh
+test_themes.sh
 test_ttl_validation.sh
 test_golden_output.sh
 test_utils.sh

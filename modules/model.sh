@@ -47,7 +47,7 @@ model_thinking_segment_reply() {
         return 0
     fi
 
-    get_icon_reply "${MODEL_THINKING_ICON:-✦}" "THINK:"
+    get_icon_reply "${MODEL_THINKING_ICON:-${_THEME_NO_ICON-✦}}" "THINK:"
     REPLY="${REPLY:+$REPLY }$text"
 }
 
@@ -58,11 +58,13 @@ module_model() {
     fi
 
     local icon
-    get_icon_reply "${MODEL_ICON:-🤖}" "MODEL:"; icon=$REPLY
+    get_icon_reply "${MODEL_ICON:-${_THEME_NO_ICON-🤖}}" "MODEL:"; icon=$REPLY
     local show_style="${MODEL_SHOW_OUTPUT_STYLE:-true}"
     local compact="${MODEL_COMPACT:-false}"
     local style="${MODEL_STYLE:-both}"
     local model_name="${CTX_MODEL_NAME:-Unknown}"
+    # Without an icon, "Unknown" would not say what is unknown.
+    [ -n "$icon" ] || [ -n "${CTX_MODEL_NAME:-}" ] || icon=model
     local output_style="${CTX_OUTPUT_STYLE:-default}"
 
     # Compact model names
@@ -96,5 +98,7 @@ module_model() {
         result="$result $REPLY"
     fi
 
+    # A theme without icons leaves the space that would follow one.
+    [ -n "$icon" ] || result=${result# }
     echo "$result"
 }

@@ -111,6 +111,8 @@ The same session with the monochrome theme in compact mode:
 DIR: coffee-shop|CTX: ███░░░░░ 41%[OK] (78k->compact)|GIT: main [*+]|Node.js (dev)|MODEL: Opus 5.5|COST: $1.84|5h:38%[OK] 7d:71%[MED]|TIME: 11/27 09:23 AM|BAT: 100% AC
 ```
 
+There are three more [themes](docs/configuration.md#themes): `minimal`, `vibrant` and `nerd`.
+
 Context usage has three levels:
 
 | Indicator | Context used |

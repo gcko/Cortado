@@ -589,6 +589,11 @@ _cfg_show() {
     if [ "$scope" = "global" ]; then
         echo "NETWORK_SHOW_WAN=$NETWORK_SHOW_WAN  NETWORK_WAN_REDACT=$NETWORK_WAN_REDACT"
     fi
+    if type apply_theme >/dev/null 2>&1; then
+        local overrides
+        overrides=$(apply_theme 2>/dev/null; echo "$_THEME_OVERRIDES")
+        [ -z "$overrides" ] || echo "These settings override the $COLOR_THEME theme:$overrides"
+    fi
     echo ""
     echo "Modules:"
     local mod_def name state
@@ -604,11 +609,15 @@ _cfg_show() {
 _cfg_preview_line() {
     # Static sample preview (no network / git) so TUI stays snappy.
     # Icons follow COLOR_THEME the way apply_theme fills unset icon variables.
-    local scope="$1" parts="" mod_def name sample label emoji icon theme icons
+    local scope="$1" parts="" mod_def name sample label emoji icon theme icons bar
     theme="${COLOR_THEME:-default}"
     icons="${USE_ICONS:-true}"
     if [ "${USE_EMOJI:-true}" = "false" ]; then
         icons="false"
+    fi
+    bar="███░░"
+    if type theme_sample_bar >/dev/null 2>&1; then
+        bar=$(theme_sample_bar)
     fi
     for mod_def in "${_CFG_ALL_MODULES[@]}"; do
         name=$(_cfg_mod_name "$mod_def")
@@ -617,7 +626,7 @@ _cfg_preview_line() {
         emoji=""
         case "$name" in
             directory) label="project"; emoji="📁" ;;
-            context) label="███░░ 42%"; emoji="📊" ;;
+            context) label="$bar 42%"; emoji="📊" ;;
             git) label="main"; emoji="🌿" ;;
             project) label="bash"; emoji="⚡" ;;
             model) label="Claude"; emoji="🤖" ;;
@@ -641,8 +650,9 @@ _cfg_preview_line() {
         if type theme_default_icon >/dev/null 2>&1; then
             icon=$(theme_default_icon "$name")
         fi
-        if [ -z "$icon" ] && [ "$theme" = "default" ] && [ "$icons" != "false" ]; then
-            icon="$emoji"
+        # vibrant and nerd keep the default where they have no icon of their own.
+        if [ -z "$icon" ] && [ "$icons" != "false" ]; then
+            case "$theme" in default|vibrant|nerd) icon="$emoji" ;; esac
         fi
         if [ -n "$icon" ] && [ -n "$label" ]; then
             sample="$icon $label"
@@ -833,17 +843,22 @@ _cfg_run_interactive() {
     if [ "$scope" = "project" ] && project_config_inherited COLOR_THEME; then
         echo "Color theme is read-only (set in the startup environment)."
     else
-        theme_options=("default|Standard emoji" "monochrome|ASCII labels and indicators")
+        theme_options=("default|Standard emoji" "monochrome|ASCII labels and indicators" \
+            "minimal|No icons" "vibrant|Brighter emoji" "nerd|Nerd Font icons")
         start=0
         case "${COLOR_THEME:-default}" in
             default) ;;
             monochrome) start=1 ;;
+            minimal) start=2 ;;
+            vibrant) start=3 ;;
+            nerd) start=4 ;;
             # A theme the menu does not list can be kept as it is.
             *'|'*) ;;
             *) theme_options=("$COLOR_THEME|Keep the current theme" "${theme_options[@]}") ;;
         esac
         _cfg_interactive_choice "Color theme" "$start" "${theme_options[@]}"
         theme="${theme_options[${CFG_CHOICE_RESULT:-$start}]%%|*}"
+        [ "$theme" != nerd ] || echo "nerd draws its icons only if your terminal uses a Nerd Font."
         if [ "$theme" = "${COLOR_THEME:-default}" ]; then
             :
         elif [ "$scope" = "project" ]; then
