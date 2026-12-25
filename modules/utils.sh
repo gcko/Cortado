@@ -965,6 +965,13 @@ truncate_string_reply() {
     safe_int_reply "$2" 0; max_len=$REPLY
 
     if [ "$max_len" -gt 0 ] && [ ${#str} -gt "$max_len" ]; then
+        # Before 4.2 a negative length is an error that ends the caller, which
+        # is the whole module when this is not in a capture (#121).
+        if [ "$max_len" -lt 3 ]; then
+            case "${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}" in
+                3.*|4.0|4.1) REPLY=; return 0 ;;
+            esac
+        fi
         local truncated="${str:0:$((max_len-3))}"
         REPLY="${truncated}..."
     else
