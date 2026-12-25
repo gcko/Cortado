@@ -59,3 +59,4 @@ test_get_cortado.sh
 !test_run_suites.sh     tests the runner and this list with fake suites; it never parses JSON
 !test_brightness.sh     its {"min"=...} fixtures are ioreg text, not JSON; the brightness module never runs jq
 !test_docker.sh         its {"currentContext":...} fixtures are Docker config.json, which docker.sh reads with Perl JSON::PP, not jq
+!test_ci_gate.sh        tests the CI scripts and workflow text in a fake repository; jq never runs

@@ -42,14 +42,51 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      # Only the Homebrew jq job runs ShellCheck, the one tool the runner image
+      # lacks. Its binary is cached under an exact key that names the image, so
+      # a new image starts fresh. A pull request only restores, and a push to
+      # main only saves, right after a fresh install and before any repository
+      # code runs: main never tests with a cached tool, and a pull request can
+      # read main's cache but cannot write it.
+      - name: Name the ShellCheck cache
+        id: shellcheck-key
+        if: runner.os == 'macOS' && matrix.jq == 'path'
+        run: printf 'key=shellcheck-v1-%s-%s-%s\n' "$ImageOS" "$ImageVersion" "$RUNNER_ARCH" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the cached ShellCheck
+        if: runner.os == 'macOS' && matrix.jq == 'path' && github.event_name == 'pull_request'
+        continue-on-error: true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/cortado-tools
+          key: ${{ steps.shellcheck-key.outputs.key }}
+
       - name: Install macOS dependencies
         if: runner.os == 'macOS'
+        env:
+          JQ_VARIANT: ${{ matrix.jq }}
         run: |
           if [ ! -x "$(brew --prefix jq)/bin/jq" ]; then brew install jq; fi
           if ! command -v bc >/dev/null; then brew install bc; fi
-          if ! command -v shellcheck >/dev/null; then brew install shellcheck; fi
+          if [ "$JQ_VARIANT" = path ]; then
+            tools="$HOME/cortado-tools"
+            if ! "$tools/shellcheck" --version >/dev/null 2>&1; then
+              if ! command -v shellcheck >/dev/null; then brew install shellcheck; fi
+              mkdir -p "$tools"
+              cp -f "$(command -v shellcheck)" "$tools/shellcheck"
+            fi
+            printf '%s\n' "$tools" >> "$GITHUB_PATH"
+          fi
           test -x /usr/bin/jq
           printf '%s\n' "$(brew --prefix jq)/bin" >> "$GITHUB_PATH"
+
+      - name: Save the ShellCheck cache
+        if: runner.os == 'macOS' && matrix.jq == 'path' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/cortado-tools
+          key: ${{ steps.shellcheck-key.outputs.key }}
 
       - name: Install Ubuntu dependencies
         if: runner.os == 'Linux'
@@ -65,6 +102,8 @@ jobs:
 
       - name: Identify tools
         id: tools
+        env:
+          JQ_VARIANT: ${{ matrix.jq }}
         run: |
           /bin/bash --version
           jq --version
@@ -72,7 +111,7 @@ jobs:
           if [ "$RUNNER_OS" = macOS ]; then
             /bin/bash -c '[[ $BASH_VERSION == 3.2.* ]]'
             /usr/bin/jq --version
-            shellcheck --version | sed -n 2p
+            if [ "$JQ_VARIANT" = path ]; then shellcheck --version | sed -n 2p; fi
           fi
 
       - name: Check shell syntax
@@ -148,8 +187,19 @@ jobs:
         continue-on-error: true
         run: /bin/bash tests/all_modules_timing.sh
 
+      # The Apple jq job skips its suites when a pull request changes nothing
+      # they depend on. The job itself still completes, and any doubt (no
+      # decision, a push, an unknown file) runs them.
+      - name: Decide whether the Apple jq suites must run
+        id: scope
+        if: matrix.jq == 'apple'
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: /bin/bash tests/ci-apple-jq.sh "$EVENT_NAME" "$BASE_SHA" >> "$GITHUB_OUTPUT"
+
       - name: Run the suites with macOS system Bash and ${{ matrix.jq == 'apple' && 'Apple' || 'Homebrew' }} jq
-        if: ${{ !cancelled() && steps.tools.outcome == 'success' && runner.os == 'macOS' }}
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' && runner.os == 'macOS' && steps.scope.outputs.run != 'false' }}
         env:
           JQ_VARIANT: ${{ matrix.jq }}
         run: /bin/bash tests/run-jq-variants.sh --variant "$JQ_VARIANT"
@@ -157,3 +207,25 @@ jobs:
       - name: Run all suites
         if: ${{ !cancelled() && steps.tools.outcome == 'success' && runner.os != 'macOS' }}
         run: /bin/bash tests/run-suites.sh
+
+  # The one check the main ruleset needs, so test jobs can be renamed or added
+  # freely. List every test job in needs; tests/test_ci_gate.sh fails otherwise.
+  # always() keeps it from being skipped, which GitHub would count as passing.
+  required:
+    name: CI result
+    needs: [checks]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Require every test job to have succeeded
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        # RESULTS holds only result words; the split into arguments is wanted.
+        run: |
+          # shellcheck disable=SC2086
+          /bin/bash tests/ci-required-result.sh $RESULTS
