@@ -26,9 +26,14 @@ Cortado/
 │   ├── doctor.sh            # `cortado doctor`: read-only install check, no network, writes nothing
 │   ├── config-data.sh       # The one KEY=VALUE parser, typed keys and config policies
 │   ├── config-permissions.sh # Ownership and mode checks for configs and user modules
+│   ├── install-command.sh   # Installer only: creates and removes the `cortado` command
+│   ├── install-migration.sh # Installer only: copies a Barista config to cortado.conf
+│   ├── install-statusline.sh # Installer only: backs up, writes, restores and removes the statusLine
+│   ├── install-update.sh    # Installer only: release check, verified download, update of the installed copy
 │   ├── module-registry.sh    # Header discovery for renderer and catalogs
 │   ├── platform.sh          # CORTADO_OS, the BSD/GNU stat and date helpers, and what the login shell finds on PATH
-│   └── semver.sh            # Version comparison for installer and update module
+│   ├── semver.sh            # Version comparison for installer and update module
+│   └── statusline-settings.sh # The statusLine entry in settings.json: read, classify, write, restore
 ├── modules/
 │   ├── utils.sh        # Shared utility functions (MUST load first)
 │   ├── directory.sh    # Current directory module
@@ -219,6 +224,7 @@ A check that fails intermittently goes into `tests/flaky.txt` and is turned off 
 /bin/bash tests/test_config_cli.sh      # cortado config CLI and Barista migration
 /bin/bash tests/test_config_data.sh     # the KEY=VALUE parser, typed keys, Bash opt-in, --migrate --dry-run
 /bin/bash tests/test_install_update.sh  # installer update flags, runtime copy, migration
+/bin/bash tests/test_install_libs.sh    # the installer's lib/ files: each missing, cut off, and called directly
 /bin/bash tests/test_doctor.sh          # cortado doctor: each check broken on purpose, read-only, no network
 /bin/bash tests/test_release.sh         # release.sh and release.yml, with a faked GitHub: who may release, same bytes everywhere, retries
 /bin/bash tests/test_burndown_load.sh   # the burndown skill's load control, with faked machine readings

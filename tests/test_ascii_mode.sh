@@ -488,6 +488,12 @@ done
 FLAGS=("MODULE_ORDER=\"$ALL\"" 'LAYOUT_MODE="none"' 'MODEL_SHOW_THINKING="true"')
 for id in $(printf '%s' "$ALL" | tr ',a-z-' ' A-Z_'); do FLAGS+=("MODULE_$id=\"true\""); done
 full='{"session_id":"ascii","thinking":{"enabled":true},"context_window":{"context_window_size":200000,"current_usage":{"input_tokens":150000}},"rate_limits":{"five_hour":{"used_percentage":96},"seven_day":{"used_percentage":63}},"cost":{"total_cost_usd":1,"total_duration_ms":60000}}'
+mask_clock() {
+    sed -E 's/[0-9]{2}:[0-9]{2}( [AP]M)?/--:--/g; s/DATE: [0-9/]+/DATE: -/g; s/UP: [0-9]+d( [0-9]+h)?/UP: -/g'
+}
+assert_eq 'the clock mask hides a minute, a day and an hour of uptime passing' \
+    "$(echo 'DATE: 12/25 TIME: 11:59 PM | UTC: 23:59 | UP: 328d 7h | 5h:96% 7d:63%' | mask_clock)" \
+    "$(echo 'DATE: 12/26 TIME: 12:00 AM | UTC: 00:00 | UP: 328d 8h | 5h:96% 7d:63%' | mask_clock)"
 everything() {
     local sb="$1" tries=60 out
     shift
@@ -500,8 +506,8 @@ everything() {
         [ "$tries" -gt 0 ] || break
         sleep 0.1
     done
-    # The clock, the session notice and the update check differ between renders.
-    printf '%s\n' "$out" | sed -E 's/(DATE|TIME): [0-9/]+( [AP]M)?/\1: -/g; s/[0-9]{2}:[0-9]{2}( [AP]M)?/--:--/g'
+    # The date, the clocks and the uptime can move on between two renders.
+    printf '%s\n' "$out" | mask_clock
 }
 # An installer writes its own cortado.conf with no glyph settings, so a theme
 # fills them there.
