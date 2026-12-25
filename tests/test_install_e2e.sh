@@ -40,7 +40,8 @@ mkdir "$release" || exit 1
 package_git() {
     GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git -C "$package" \
         -c user.name=Fixture -c user.email=fixture@example.invalid \
-        -c commit.gpgsign=false -c core.hooksPath=/dev/null "$@"
+        -c commit.gpgsign=false -c core.hooksPath=/dev/null \
+        -c core.excludesFile=/dev/null "$@"
 }
 # A user's clone is taken at this version, before the release exists.
 clone="$TEST_BASE/clone"
@@ -269,7 +270,7 @@ assert_eq '--update updates the source tree' "$NEW_VERSION" "$(version_of "$sour
 assert_eq '--update leaves no backup beside the source' "$beside" "$(listing "$user")"
 assert_eq "--update installs the release's new file" "$(cat "$package/$MARKER")" "$(cat "$cfg/cortado/$MARKER" 2>/dev/null)"
 assert_contains '--version reports the new version' "v$NEW_VERSION" \
-    "$(as_user "$cfg/cortado/install.sh" --version)"
+    "$(as_user "$cfg/cortado/install.sh" --version </dev/null)"
 assert_eq '--update keeps the installed config' "$(cat "$user/installed.conf")" "$(cat "$cfg/cortado/cortado.conf")"
 assert_eq "--update keeps the user's own config" "$(cat "$user/user.conf")" "$(cat "$cfg/cortado.conf")"
 assert_eq "--update keeps the user's module" '# my module' "$(cat "$cfg/cortado-modules/mine.sh")"
