@@ -1,0 +1,75 @@
+name: Bug report
+description: Something in Cortado does not work as documented.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please check the existing issues first. Do not report a security problem here: see [SECURITY.md](https://github.com/gcko/Cortado/blob/main/SECURITY.md).
+
+        **Remove private data before you paste anything.** Take out tokens, keys, passwords, account IDs, usernames and personal paths (replace `/Users/you` with `~`). Logs and `cortado doctor` output can contain them.
+
+  - type: input
+    id: version
+    attributes:
+      label: Cortado version
+      description: The output of `cortado version`.
+      placeholder: "2.2.0"
+    validations:
+      required: true
+
+  - type: input
+    id: os
+    attributes:
+      label: Operating system
+      description: For example macOS 15.4, or Ubuntu 24.04 (WSL counts as Linux).
+    validations:
+      required: true
+
+  - type: input
+    id: terminal
+    attributes:
+      label: Terminal and shell
+      description: For example Terminal.app with zsh, iTerm2 with bash 3.2, or GNOME Terminal with bash 5.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: The commands you ran, or the settings you changed, in order.
+    validations:
+      required: false
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened instead
+      description: Paste the statusline output or the error text as it appeared.
+    validations:
+      required: true
+
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Output of `cortado doctor`
+      description: Run `cortado doctor` and paste its output. Remove private data first, as the note at the top says.
+      render: text
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: private
+    attributes:
+      label: Privacy check
+      options:
+        - label: I removed tokens, keys, passwords, account IDs and personal paths from everything I pasted above.
+          required: true
