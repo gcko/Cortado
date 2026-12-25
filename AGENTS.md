@@ -204,6 +204,8 @@ Project config can turn a registered module off. Project order can reorder or om
 
 Regression tests live in `tests/` and share the Bash assertions in `tests/lib/assert.sh`. Each suite runs standalone and sandboxes `CLAUDE_CONFIG_DIR` and `CACHE_DIR`. Use `/bin/bash` to exercise Bash 3.2 on macOS.
 
+Run a test render through `bounded_bash` (`tests/lib/bounded.sh`), so a stall fails a check instead of the suite.
+
 `tests/run-suites.sh` runs suites in parallel, `CORTADO_TEST_JOBS` at a time (default: the core count), each with its own `TMPDIR` and a 300 s limit (`SUITE_TIMEOUT`). Each suite leads its own process group: a suite that runs past its limit, or whose run is interrupted (Ctrl-C, a TERM to the runner or its group, a dead worker), has the whole group stopped (TERM, then KILL after 2 s), so nothing it started outlives the runner. A suite that starts its own process groups (`set -m`, `setsid`) must stop those itself. It prints a PASS, FAIL or TIMEOUT line per suite, then each failing suite's output as one block, and exits non-zero on any failure. Suites must stay safe to run side by side: no fixed paths outside their sandbox, ports, or process patterns another suite could match. A suite that calls jq or feeds cortado a payload field belongs in `tests/jq-suites.txt` (or there as a `!` exclusion with a reason), so the Apple jq pass runs it; `tests/test_run_suites.sh` fails otherwise.
 
 A check that fails intermittently goes into `tests/flaky.txt` and is turned off (skipped with a `SKIP (flaky)` line) until its tracking issue is fixed; `CORTADO_RUN_FLAKY=1` runs it anyway.
@@ -236,6 +238,7 @@ Enable debug mode:
 DEBUG_MODE="true"  # In config
 # Logs to $CLAUDE_CONFIG_DIR/cortado.log: each module's stderr, prefixed with its name
 # (otherwise discarded, never printed into the line); rotates at 1 MiB to cortado.log.1
+# Needs perl. Output written after a module returns (a background child) is dropped.
 ```
 
 ## Pre-PR Checks
@@ -342,7 +345,7 @@ Development skills live in `.claude/skills/` (canonical). Each `.agents/skills/<
 
 ## Dependencies
 
-- **Required**: `jq` (JSON processor; without it the line reads `cortado: jq missing`). `bc` is used by the opt-in temperature module. Perl runs the detached probes and handles Git and session cache metadata.
+- **Required**: `jq` (JSON processor; without it the line reads `cortado: jq missing`). `bc` is used by the opt-in temperature module. Perl runs the detached probes, handles Git and session cache metadata, and reads module stderr in debug mode (without it the debug log gets no module output).
 - **Optional**: Various CLI tools for specific modules (docker, node, etc.)
 
 ## Custom Config Directory

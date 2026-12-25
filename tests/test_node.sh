@@ -81,7 +81,7 @@ mkdir -m 700 "$sb/cortado-cache"
 printf '%s\n' 'MODULE_ORDER=node' 'MODULE_NODE=true' 'COLOR_THEME="monochrome"' > "$sb/cortado.conf"
 chmod 600 "$sb/cortado.conf"
 output=$(printf '{}' | LC_ALL=C PATH="$TEST_BASE/no-node-bin" CLAUDE_CONFIG_DIR="$sb" \
-    /bin/bash "$PROJECT_ROOT/cortado.sh" 2>&1)
+    bounded_bash "$PROJECT_ROOT/cortado.sh" 2>&1)
 assert_eq 'without Node, a cache file named node leaves the line absent' 'NODE: --' "$output"
 other_entries() {
     local entry

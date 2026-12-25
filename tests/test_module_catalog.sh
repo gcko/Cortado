@@ -32,7 +32,7 @@ user_dir="$CLAUDE_CONFIG_DIR/cortado-modules"
 mkdir "$user_dir"
 
 render() {
-    printf '%s' "${1-'{}'}" | /bin/bash "$tree/cortado.sh"
+    printf '%s' "${1-'{}'}" | bounded_bash "$tree/cortado.sh"
 }
 
 project_payload() {

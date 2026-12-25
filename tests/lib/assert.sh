@@ -3,6 +3,8 @@
 ASSERT_STYLE="${1:-indented}"
 PASS=0
 FAIL=0
+# shellcheck source=tests/lib/bounded.sh
+. "$(dirname "${BASH_SOURCE[0]}")/bounded.sh"
 
 pass() {
     PASS=$((PASS + 1))

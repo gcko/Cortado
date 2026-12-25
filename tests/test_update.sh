@@ -60,7 +60,7 @@ render_update() {
         CLAUDE_CONFIG_DIR="$sandbox" CACHE_DIR="$cache_dir" PATH="$TEST_DIR/bin:$PATH" \
         RELEASE_CALL_LOG="$call_log" \
         RELEASE_HTTP="$http" RELEASE_BODY="$body" RELEASE_CURL_STATUS="$curl_status" \
-        /bin/bash "$SCRIPT_DIR/cortado.sh")
+        bounded_bash "$SCRIPT_DIR/cortado.sh")
 }
 
 new_sandbox() {

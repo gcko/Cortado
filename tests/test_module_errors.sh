@@ -190,7 +190,7 @@ render() {
     esac
     printf '%s\n' 'LAYOUT_MODE="none"' 'MODULE_MODEL="true"' "$@" > "$sb/cortado.conf"
     chmod 600 "$sb/cortado.conf"
-    printf '%s' "$PAYLOAD" | PATH="$tool_path" TMPDIR="$tmpdir" /bin/bash "$tree/cortado.sh" \
+    printf '%s' "$PAYLOAD" | PATH="$tool_path" TMPDIR="$tmpdir" bounded_bash "$tree/cortado.sh" \
         > "$sb/stdout" 2> "$sb/stderr"
     result=$?
     out=$(sed $'s/\x1b\\[[0-9;]*m//g' "$sb/stdout")
@@ -302,7 +302,8 @@ assert_file_contains 'Missing dd still logs the exact number of omitted bytes' \
 # SIG_IGN, as it may on CI. Force that inheritance and reset it in a fresh
 # process before launching the Bash under test.
 signal_launcher() {
-    launcher=(/bin/bash)
+    # A stalled render ends after 60 s and fails its check: the alarm survives exec.
+    launcher=(/usr/bin/perl -e 'alarm 60; exec @ARGV' /bin/bash)
     [ "$1" = HUP ] || return 0
     launcher=(/bin/bash -c 'trap "" HUP; exec "$@"' -- python3 -c '
 import os
@@ -310,6 +311,8 @@ import signal
 import sys
 
 signal.signal(signal.SIGHUP, signal.SIG_DFL)
+# A stalled render ends here and fails its check.
+signal.alarm(60)
 os.execv(sys.argv[1], sys.argv[1:])
 ' /bin/bash)
 }
@@ -629,6 +632,200 @@ else
 fi
 assert_eq 'A render stopped with TERM mid-capture exits with 143' 143 "$group_rc"
 assert_eq 'A render stopped with TERM mid-capture leaves no reader pipeline' '' "$group_left"
+
+# A process that outlives the render and keeps a module's stderr open must not
+# keep the render waiting for the capture's end of file (#106).
+HOLDER_TREE="$TEST_BASE/holding-module"
+mkdir -m 700 "$HOLDER_TREE"
+cp "$PROJECT_ROOT/cortado.sh" "$PROJECT_ROOT/cortado.conf" "$HOLDER_TREE/" || exit 1
+cp -R "$PROJECT_ROOT/modules" "$PROJECT_ROOT/lib" "$HOLDER_TREE/" || exit 1
+cat > "$HOLDER_TREE/modules/holdmod.sh" <<'EOF'
+# @cortado-module holdmod
+# @default true
+# @args none
+# @platforms darwin,linux
+module_holdmod() {
+    # The holder keeps stderr only: fds 6 and 7 are the payload parser's.
+    printf '%s\n' 'before the holder' >&2
+    perl -MPOSIX=setsid -e '
+        setsid();
+        open(my $pid, ">", $ARGV[0]) or exit 1;
+        print {$pid} "$$\n";
+        close($pid);
+        sleep 60;
+    ' "$CLAUDE_CONFIG_DIR/holder.pid" > /dev/null 6<&- 7>&- &
+    local i
+    for ((i = 0; i < 200; i++)); do
+        [ ! -s "$CLAUDE_CONFIG_DIR/holder.pid" ] || break
+        sleep 0.02
+    done
+    printf '%s\n' 'after the holder' >&2
+    printf '%070000d\n' 0 >&2
+    printf '%s\n' held
+}
+EOF
+holding_config="$(mktemp -d "$TEST_BASE/holding.XXXXXX")"
+printf '%s\n' 'LAYOUT_MODE="none"' 'MODULE_ORDER="holdmod,model"' 'DEBUG_MODE=true' > "$holding_config/cortado.conf"
+chmod 600 "$holding_config/cortado.conf" || exit 1
+render_group "$HOLDER_TREE" "$holding_config" 20
+# The holder left the render's group. It is still running if nothing waited for it.
+if kill -KILL "$(cat "$holding_config/holder.pid" 2>/dev/null)" 2>/dev/null; then
+    pass 'The holder was still running after the render'
+else
+    fail 'The holder was still running after the render'
+fi
+assert_eq 'A held capture does not hang the debug render' 0 "$group_rc"
+assert_eq 'A held capture prints only the line' 'held | 🤖 Opus' "$group_out"
+assert_eq 'A held capture keeps the render stderr quiet' '' "$group_err"
+holding_log=$(cat "$holding_config/cortado.log" 2>/dev/null)
+assert_contains 'A held capture logs what was written before the holder' 'holdmod: before the holder' "$holding_log"
+assert_contains 'A held capture logs what was written after the holder' 'holdmod: after the holder' "$holding_log"
+# The end of the command is known without the pipe's end of file.
+assert_contains 'A held capture reports the bytes past its limit' 'holdmod: [truncated ' "$holding_log"
+
+# A reader that ends before the write end opens must not leave the render
+# waiting in that open (#106). Force it: end each reader as soon as it starts.
+ENDED_TREE="$TEST_BASE/ended-reader"
+mkdir -m 700 "$ENDED_TREE"
+cp "$PROJECT_ROOT/cortado.sh" "$PROJECT_ROOT/cortado.conf" "$ENDED_TREE/" || exit 1
+cp -R "$PROJECT_ROOT/modules" "$PROJECT_ROOT/lib" "$ENDED_TREE/" || exit 1
+cat > "$ENDED_TREE/modules/aaa-end-readers.sh" <<'EOF'
+end_reader() {
+    [ "$1" = 'CORTADO_STDERR_READER=$!' ] || return 0
+    : > "$CLAUDE_CONFIG_DIR/forced"
+    kill -KILL "$!"
+    wait "$!" 2>/dev/null
+}
+set -T
+trap 'end_reader "$BASH_COMMAND"' DEBUG
+EOF
+# A later source that writes to stderr, which must not raise SIGPIPE.
+printf '%s\n' 'printf "%s\\n" "a source diagnostic" >&2' > "$ENDED_TREE/modules/zz-diagnostic.sh" || exit 1
+ended_config="$(mktemp -d "$TEST_BASE/ended.XXXXXX")"
+printf '%s\n' 'LAYOUT_MODE="none"' 'MODULE_ORDER="model"' 'DEBUG_MODE=true' > "$ended_config/cortado.conf"
+chmod 600 "$ended_config/cortado.conf" || exit 1
+render_group "$ENDED_TREE" "$ended_config" 20
+if [ -e "$ended_config/forced" ]; then pass 'The early reader exit was forced'
+else fail 'The early reader exit was not forced'; fi
+assert_eq 'A reader that ends before the pipe opens does not hang the debug render' 0 "$group_rc"
+assert_eq 'A reader that ends early still prints the line' '🤖 Opus' "$group_out"
+assert_eq 'A reader that ends early keeps the render stderr quiet' '' "$group_err"
+
+# A capture reader that cannot start, or dies, must still leave the pipe drained:
+# a module writing to stderr afterwards must not be ended by SIGPIPE (#106).
+NOISY_TREE="$TEST_BASE/noisy-module"
+mkdir -m 700 "$NOISY_TREE"
+cp "$PROJECT_ROOT/cortado.sh" "$PROJECT_ROOT/cortado.conf" "$NOISY_TREE/" || exit 1
+cp -R "$PROJECT_ROOT/modules" "$PROJECT_ROOT/lib" "$NOISY_TREE/" || exit 1
+printf '%s\n' '# @cortado-module noisy' '# @default true' '# @args none' '# @platforms darwin,linux' \
+    'module_noisy() { sleep 0.3; echo hello >&2; printf "%s\n" noisy; }' > "$NOISY_TREE/modules/noisy.sh" || exit 1
+printf '%s\n' 'sleep 0.3; echo "a source diagnostic" >&2' > "$NOISY_TREE/modules/zz-diagnostic.sh" || exit 1
+mkdir "$TEST_BASE/bad-perl"
+# Fail only the capture reader, the one perl given the capture directory.
+cat > "$TEST_BASE/bad-perl/perl" <<'EOF'
+#!/bin/bash
+for arg; do
+    case "$arg" in */cortado-stderr.??????) : > "$CLAUDE_CONFIG_DIR/forced"; exit ${BAD_PERL_STATUS:-2} ;; esac
+done
+exec "$REAL_PERL" "$@"
+EOF
+chmod 700 "$TEST_BASE/bad-perl/perl"
+REAL_PERL=$(command -v perl)
+export REAL_PERL
+noisy_config="$(mktemp -d "$TEST_BASE/noisy.XXXXXX")"
+printf '%s\n' 'LAYOUT_MODE="none"' 'MODULE_ORDER="noisy,model"' 'DEBUG_MODE=true' > "$noisy_config/cortado.conf"
+chmod 600 "$noisy_config/cortado.conf" || exit 1
+saved_path=$PATH
+PATH="$TEST_BASE/bad-perl:$PATH"
+render_group "$NOISY_TREE" "$noisy_config" 30
+PATH=$saved_path
+if [ -e "$noisy_config/forced" ]; then pass 'The capture reader was made to fail'
+else fail 'The capture reader was not made to fail'; fi
+assert_eq 'A failed capture reader leaves the debug render successful' 0 "$group_rc"
+assert_eq 'A failed capture reader leaves every module its line' 'noisy | 🤖 Opus' "$group_out"
+assert_eq 'A failed capture reader keeps the render stderr quiet' '' "$group_err"
+assert_eq 'A failed capture reader leaves no process behind' '' "$group_left"
+
+# A background child that writes to stderr after its module returned is not
+# ended by SIGPIPE, the render does not wait for it, and its bytes are not
+# logged under a later module (#106).
+LATE_TREE="$TEST_BASE/late-writer"
+mkdir -m 700 "$LATE_TREE"
+cp "$PROJECT_ROOT/cortado.sh" "$PROJECT_ROOT/cortado.conf" "$LATE_TREE/" || exit 1
+cp -R "$PROJECT_ROOT/modules" "$PROJECT_ROOT/lib" "$LATE_TREE/" || exit 1
+cat > "$LATE_TREE/modules/early.sh" <<'EOF'
+# @cortado-module early
+# @default true
+# @args none
+# @platforms darwin,linux
+module_early() {
+    (
+        for ((i = 0; i < 200; i++)); do
+            [ ! -e "$CLAUDE_CONFIG_DIR/go" ] || break
+            sleep 0.05
+        done
+        echo 'late diagnostic' >&2
+        : > "$CLAUDE_CONFIG_DIR/alive"
+    ) > /dev/null 6<&- 7>&- &
+    echo 'early diagnostic' >&2
+    printf '%s\n' early
+}
+EOF
+cat > "$LATE_TREE/modules/second.sh" <<'EOF'
+# @cortado-module second
+# @default true
+# @args none
+# @platforms darwin,linux
+module_second() {
+    # Release the late writer while this module's capture is live.
+    : > "$CLAUDE_CONFIG_DIR/go"
+    local i
+    for ((i = 0; i < 100; i++)); do
+        [ ! -e "$CLAUDE_CONFIG_DIR/alive" ] || break
+        sleep 0.05
+    done
+    echo 'second diagnostic' >&2
+    printf '%s\n' second
+}
+EOF
+late_config="$(mktemp -d "$TEST_BASE/late.XXXXXX")"
+printf '%s\n' 'LAYOUT_MODE="none"' 'MODULE_ORDER="early,second,model"' 'DEBUG_MODE=true' > "$late_config/cortado.conf"
+chmod 600 "$late_config/cortado.conf" || exit 1
+late_out=$(printf '%s' '{"model":{"display_name":"Opus"}}' | RENDER_LIMIT=30 CLAUDE_CONFIG_DIR="$late_config" \
+    CACHE_DIR="$late_config/cache" bounded_bash "$LATE_TREE/cortado.sh" 2> "$late_config/stderr" | sed $'s/\x1b\\[[0-9;]*m//g')
+assert_eq 'A late writer does not change the line' 'early | second | 🤖 Opus' "$late_out"
+if [ -e "$late_config/alive" ]; then pass 'A late writer survives its write'
+else fail 'A late writer was ended by its write'; fi
+late_log=$(cat "$late_config/cortado.log" 2>/dev/null)
+assert_contains 'A late writer module still logs its own diagnostic' 'early: early diagnostic' "$late_log"
+assert_contains 'The next module logs its diagnostic' 'second: second diagnostic' "$late_log"
+assert_not_contains 'A late line is not logged under the next module' 'second: late diagnostic' "$late_log"
+
+# The render returns while a late writer is still waiting, and the reader left
+# behind holds none of its output pipes.
+printf '%s\n' 'LAYOUT_MODE="none"' 'MODULE_ORDER="early,model"' 'DEBUG_MODE=true' > "$late_config/cortado.conf"
+waiting_config="$(mktemp -d "$TEST_BASE/waiting.XXXXXX")"
+cp -p "$late_config/cortado.conf" "$waiting_config/" || exit 1
+waiting_out=$(printf '%s' '{"model":{"display_name":"Opus"}}' | RENDER_LIMIT=30 CLAUDE_CONFIG_DIR="$waiting_config" \
+    CACHE_DIR="$waiting_config/cache" TMPDIR="$waiting_config" bounded_bash "$LATE_TREE/cortado.sh" 2> "$waiting_config/stderr" | sed $'s/\x1b\\[[0-9;]*m//g')
+assert_eq 'A render with a waiting writer prints the line' 'early | 🤖 Opus' "$waiting_out"
+if [ ! -e "$waiting_config/alive" ]; then pass 'The render did not wait for the late writer'
+else fail 'The render waited for the late writer'; fi
+# The reader is still there to take the write.
+if pgrep -f "$waiting_config/cortado-stderr" > /dev/null; then pass 'A reader stays for the late writer'
+else fail 'No reader stayed for the late writer'; fi
+: > "$waiting_config/go"
+for ((i = 0; i < 100; i++)); do
+    [ ! -e "$waiting_config/alive" ] || break
+    sleep 0.05
+done
+if [ -e "$waiting_config/alive" ]; then pass 'A writer that outlives the render survives its write'
+else fail 'A writer that outlives the render was ended by its write'; fi
+for ((i = 0; i < 100; i++)); do
+    pgrep -f "$waiting_config/cortado-stderr" > /dev/null || break
+    sleep 0.05
+done
+assert_eq 'The reader ends with the late writer' '' "$(pgrep -f "$waiting_config/cortado-stderr")"
 
 # A failing module's stderr and its exit status both reach the debug log.
 FAILING_TREE="$TEST_BASE/failing-module"

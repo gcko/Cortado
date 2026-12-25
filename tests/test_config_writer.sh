@@ -141,7 +141,7 @@ CONFIG
     assert_rc 'set edits a link target whose name ends in a newline' 0 config_edit --set MODEL_ICON=EDITED
     assert_file_contains 'the newline-named target holds the edit' 'MODEL_ICON="EDITED"' "$nl_target"
     assert_rc 'no sibling without the newline is created' 1 test -e "$nl_dir/user.conf"
-    nl_line=$(printf '%s' '{"model":{"display_name":"Opus"}}' | /bin/bash "$CORTADO" 2>/dev/null |
+    nl_line=$(printf '%s' '{"model":{"display_name":"Opus"}}' | bounded_bash "$CORTADO" 2>/dev/null |
         sed $'s/\x1b\\[[0-9;]*m//g')
     assert_eq 'the statusline reads the edited newline-named target' 'EDITED Opus' "$nl_line"
     rm -rf "$config" "$nl_dir"
@@ -168,7 +168,7 @@ if section_is modules; then
 
     assert_rc 'a module flag can be enabled with yes' 0 config_edit --set MODULE_MODEL=yes
     payload='{"model":{"display_name":"Opus"}}'
-    line=$(printf '%s' "$payload" | /bin/bash "$CORTADO" | sed $'s/\x1b\\[[0-9;]*m//g')
+    line=$(printf '%s' "$payload" | bounded_bash "$CORTADO" | sed $'s/\x1b\\[[0-9;]*m//g')
     assert_eq 'the saved flag renders the model beside the missing context reading' 'CTX: -- | MODEL: Opus' "$line"
 
     printf '%s\n' 'MODULE_ORDER="context,model"' 'MODULE_WEATHER=false' '# local preference' > "$config"
@@ -542,7 +542,7 @@ if section_is menu; then
         # yes flag as off, and a save that changes nothing leaves it alone.
         printf '%s\n' 'MODULE_ORDER="model,cpu"' 'MODULE_CPU=yes' 'COLOR_THEME=monochrome' > "$config"
         cp "$config" "$before"
-        yes_line=$(printf '%s' '{"model":{"display_name":"Opus"}}' | /bin/bash "$CORTADO" 2>/dev/null |
+        yes_line=$(printf '%s' '{"model":{"display_name":"Opus"}}' | bounded_bash "$CORTADO" 2>/dev/null |
             sed $'s/\x1b\\[[0-9;]*m//g')
         assert_eq 'the statusline does not render a yes flag' 'MODEL: Opus' "$yes_line"
         assert_rc 'show runs with a yes flag' 0 config_edit --show
@@ -585,7 +585,7 @@ if section_is usermodule; then
     { cat "$before"; printf '%s\n' 'MINE_LABEL="hello"'; } > "$expected"
     assert_rc 'set accepts a setting the user module declares' 0 config_edit --set MINE_LABEL=hello
     assert_rc 'the user module setting is appended and nothing else changes' 0 cmp -s "$expected" "$config"
-    mine_line=$(printf '%s' '{"model":{"display_name":"Opus"}}' | /bin/bash "$CORTADO" 2>/dev/null |
+    mine_line=$(printf '%s' '{"model":{"display_name":"Opus"}}' | bounded_bash "$CORTADO" 2>/dev/null |
         sed $'s/\x1b\\[[0-9;]*m//g')
     assert_eq 'the statusline renders the saved user module setting' 'MODEL: Opus | MINE=hello' "$mine_line"
     assert_rc 'set refuses a mistyped value for a user module int' 2 config_edit --set MINE_COUNT=lots

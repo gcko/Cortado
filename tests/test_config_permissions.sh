@@ -130,7 +130,7 @@ payload=$(jq -nc --arg dir "$TEST_BASE/project" '{
 tree="$REPO_ROOT"
 render() {
     render_status=0
-    printf '%s\n' "$payload" | /bin/bash "$@" "$tree/cortado.sh" \
+    printf '%s\n' "$payload" | bounded_bash "$@" "$tree/cortado.sh" \
         > "$TEST_BASE/stdout" 2> "$TEST_BASE/stderr" || render_status=$?
     rendered=$(sed $'s/\x1b\\[[0-9;]*m//g' "$TEST_BASE/stdout")
 }
@@ -968,7 +968,8 @@ if [ -n "$nounset_bash" ]; then
     printf '%s\n' 'set -u' 'MODEL_ICON=NOUNSET' > "$config"
     chmod 600 "$config"
     nounset_status=0
-    printf '%s\n' '{"model":{"display_name":"Opus"}}' | "$nounset_bash" "$shared_checkout/cortado.sh" \
+    bounded_prefix
+    printf '%s\n' '{"model":{"display_name":"Opus"}}' | "${BOUNDED[@]}" "$nounset_bash" "$shared_checkout/cortado.sh" \
         > "$TEST_BASE/stdout" 2> "$TEST_BASE/stderr" || nounset_status=$?
     assert_eq 'A nounset user config without MODULE_ORDER renders under Bash 4+' 0 "$nounset_status"
     assert_not_contains 'A nounset user config without MODULE_ORDER is not unbound' \

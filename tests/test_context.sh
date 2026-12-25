@@ -15,7 +15,7 @@ render() (
         'COLOR_THEME="monochrome"' 'TERMINAL_WIDTH=200' "$@" > "$sb/cortado.conf"
     chmod 600 "$sb/cortado.conf" || exit 1
     printf '%s' "$payload" | CLAUDE_CONFIG_DIR="$sb" CACHE_DIR="$sb/cortado-cache" \
-        /bin/bash "$PROJECT_ROOT/cortado.sh" 2>&1
+        bounded_bash "$PROJECT_ROOT/cortado.sh" 2>&1
 )
 
 check() {

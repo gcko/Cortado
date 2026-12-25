@@ -102,7 +102,7 @@ render_cost() (
     printf '%s\n' MODULE_ORDER=cost "COST_MINIMUM_DISPLAY=$2" > "$sb/cortado.conf"
     chmod 600 "$sb/cortado.conf"
     printf '%s' "$1" | CLAUDE_CONFIG_DIR="$sb" CACHE_DIR="$sb/cortado-cache" \
-        /bin/bash "$PROJECT_ROOT/cortado.sh"
+        bounded_bash "$PROJECT_ROOT/cortado.sh"
 )
 
 for minimum in 0.03 0.01; do

@@ -214,10 +214,11 @@ user_config() {
 }
 
 render() {
-    local data
+    local data BOUNDED
+    bounded_prefix
     data=$(jq -nc --arg dir "$project" '{workspace: {current_dir: $dir}, model: {display_name: "Opus"}}')
     printf '%s' "$data" | CLAUDE_CONFIG_DIR="$sb" CACHE_DIR="$sb/cortado-cache" MARK="$sb/marker" \
-        "$@" /bin/bash "$tree/cortado.sh" 2> "$sb/stderr" | sed $'s/\x1b\\[[0-9;]*m//g'
+        "$@" "${BOUNDED[@]}" /bin/bash "$tree/cortado.sh" 2> "$sb/stderr" | sed $'s/\x1b\\[[0-9;]*m//g'
 }
 
 marker_absent() {

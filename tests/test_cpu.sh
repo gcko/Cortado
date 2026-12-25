@@ -85,7 +85,7 @@ render() (
 )
 
 render_sample() {
-    printf '%s' '{"cwd":"/nonexistent"}' | /bin/bash "$PROJECT_ROOT/cortado.sh" 2>&1
+    printf '%s' '{"cwd":"/nonexistent"}' | bounded_bash "$PROJECT_ROOT/cortado.sh" 2>&1
 }
 
 check() {

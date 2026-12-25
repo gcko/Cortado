@@ -44,7 +44,7 @@ render() {
             printf '%s\n' 'MODEL_ICON=x' > "$sb/cortado.conf"; chmod 666 "$sb/cortado.conf" ;;
     esac
     printf '{"workspace":{"current_dir":"%s"},"model":{"display_name":"Opus"},"context_window":{"context_window_size":200000,"current_usage":{"input_tokens":50000}}}' "$proj" \
-        | CLAUDE_CONFIG_DIR="$sb" /bin/bash "$tree/cortado.sh" 2>/dev/null \
+        | CLAUDE_CONFIG_DIR="$sb" bounded_bash "$tree/cortado.sh" 2>/dev/null \
         | sed $'s/\x1b\\[[0-9;]*m//g'
 }
 

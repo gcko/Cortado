@@ -37,7 +37,7 @@ render() (
     cd "$TEST_BASE" || exit 1
     printf '%s' "$payload" |
         LC_ALL=C PATH="$TEST_BASE/bin:$PATH" TEST_SAMPLE="$sample" \
-        CLAUDE_CONFIG_DIR="$sb" CACHE_DIR="$sb/cortado-cache" /bin/bash "$PROJECT_ROOT/cortado.sh" 2>&1 |
+        CLAUDE_CONFIG_DIR="$sb" CACHE_DIR="$sb/cortado-cache" bounded_bash "$PROJECT_ROOT/cortado.sh" 2>&1 |
         sed $'s/\x1b\\[[0-9;]*m//g'
 )
 
