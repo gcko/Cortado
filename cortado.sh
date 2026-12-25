@@ -286,11 +286,12 @@ load_settings() {
 # =============================================================================
 
 # cortado_record <type> <text> - tell cortado_supervise how far this render got.
-# One letter, the text, then a NUL, which no Bash string can hold.
+# A dot, one letter, the text, then a NUL, which no Bash string can hold. The dot
+# may be lost: a read that ends its wait as the record arrives drops one byte.
 _CORTADO_SUPERVISED=false
 cortado_record() {
     [ "$_CORTADO_SUPERVISED" = true ] || return 0
-    { builtin printf '%s%s\0' "$1" "$2" >&19; } 2>/dev/null
+    { builtin printf '.%s%s\0' "$1" "$2" >&19; } 2>/dev/null
 }
 
 # Hand over the finished line, or print it when nothing supervises the render.
@@ -1444,15 +1445,16 @@ render_budget_reply() {
 # be out by one, so the start counts one less and a module that was still
 # running, after a wait of a second or more, one more.
 count_time() {
-    local used=$((SECONDS - render_since + $2))
-    render_since=$SECONDS
+    local used=$((render_clock - render_since + $2))
+    render_since=$render_clock
     [ "$used" -le "$render_most" ] || { render_most=$used; render_slowest=$1; }
 }
 
 # take_record <record> - keep what the render reported.
 take_record() {
-    local text="${1#?}"
-    case "$1" in
+    local record="${1#.}"
+    local text="${record#?}"
+    case "$record" in
         G*) render_group=$text ;;
         B*) render_budget=$text ;;
         J*) render_joint=$text ;;
@@ -1465,7 +1467,7 @@ take_record() {
             render_due=${render_due#*,}
             [ -z "$text" ] || render_sections="${render_sections:+$render_sections$'\n'}$text"
             ;;
-        L*) render_line=$text; render_state=printed ;;
+        L*) render_line=$text; render_due=; render_state=printed ;;
         Z*) render_state="$render_state ended"; render_status=$text ;;
     esac
 }
@@ -1553,9 +1555,9 @@ start_render() {
     exec </dev/null >/dev/null 17>&-
     # Twice, because a signal can cost the supervisor the record it is reading,
     # and without the group it could not stop the render.
-    printf 'G%s\0G%s\0' "$!" "$!" >&19
+    printf '.G%s\0.G%s\0' "$!" "$!" >&19
     wait "$!"
-    printf 'Z%s\0' "$?" >&19
+    printf '.Z%s\0' "$?" >&19
 }
 
 # Run the render under a deadline and print its line. If the line does not
@@ -1565,39 +1567,39 @@ start_render() {
 cortado_supervise() {
     local render_group='' render_budget render_line='' render_state=starting render_status=''
     local render_joint=' | ' render_width='' render_reserve=20 render_sections='' render_due=''
-    local render_since render_most=0 render_slowest=startup
-    local record started deadline left note REPLY
+    local render_clock=0 render_since=0 render_most=0 render_slowest=startup
+    local record rest now last note REPLY
     render_budget_reply
     render_budget=$REPLY
     trap 'stop_render; exit 143' TERM
     trap 'stop_render; exit 130' INT
     trap 'stop_render; exit 129' HUP
-    started=$SECONDS
-    render_since=$SECONDS
+    last=$SECONDS
     # The caller may have these open, and Bash 3.2 does not replace an open
     # descriptor above 9.
     exec 17>&- 18>&- 19>&-
     exec 18>&1
     exec 19< <(start_render)
-    exec 18>&-
 
-    # SECONDS counts whole seconds of the clock, so one more keeps the budget
-    # from ending early.
-    while :; do
-        # The clock can be set back while the render runs.
-        [ "$SECONDS" -ge "$started" ] || started=$SECONDS
-        deadline=$((started + render_budget + 1))
-        left=$((deadline - SECONDS))
-        [ "$left" -gt 0 ] || break
-        if ! IFS= read -r -d '' -t "$left" record <&19; then
-            if [ "$SECONDS" -ge "$deadline" ]; then
-                count_time "${render_due%%,*}" 1
-            else
-                # The pipe closed early: the shell that reports the end is gone too.
-                render_state="$render_state ended"
-            fi
+    # Each wait is for a second at most and counts as one at most, however far
+    # SECONDS moved: the machine may have slept, or its clock been set. The count
+    # is of whole seconds, so it has to pass the budget and not just reach it.
+    while [ "$render_clock" -le "$render_budget" ]; do
+        # The wait is for the first byte alone, so it cannot cut a record short.
+        record='' rest=''
+        IFS= read -r -d '' -n 1 -t 1 record <&19
+        [ -z "$record" ] || IFS= read -r -d '' -t 10 rest <&19
+        record=$record$rest
+        now=$SECONDS
+        if [ "$now" != "$last" ]; then
+            last=$now
+            render_clock=$((render_clock + 1))
+        elif [ -z "$record" ]; then
+            # The pipe closed early: the shell that reports the end is gone too.
+            render_state="$render_state ended"
             break
         fi
+        [ -n "$record" ] || continue
         take_record "$record"
         case "$render_due$render_state" in
             *' ended') break ;;
@@ -1613,10 +1615,12 @@ cortado_supervise() {
             *) continue ;;
         esac
         # What is left takes a moment, however late it is.
-        started=$SECONDS
+        render_clock=0
         render_budget=2
     done
 
+    # The last wait was for a module that is still running.
+    [ -n "$record" ] || count_time "${render_due%%,*}" 1
     note="Timed out: $render_slowest"
     case "$render_state" in
         'printed waiting ended') return 0 ;;
@@ -1630,9 +1634,10 @@ cortado_supervise() {
             note="Stopped: ${render_due%%,*}"
             ;;
     esac
-    # First, because printing ends this shell if nobody reads the line.
+    # First, because printing ends this shell if nobody reads the line. Where
+    # SIGPIPE is ignored it is an error instead, which nobody needs to see.
     stop_render
-    [ "$render_state" = 'printed waiting' ] || print_partial_render "$note"
+    [ "$render_state" = 'printed waiting' ] || print_partial_render "$note" 2>/dev/null
     return 0
 }
 
@@ -1725,7 +1730,7 @@ EOF
 
 # A command runs in this shell. So does a render that reads a terminal, which
 # would stop a background group, or that has a standard descriptor closed.
-if [ "$#" -gt 0 ] || [ -t 0 ] || ! : 17>&2 || ! { : 17<&0 18>&1; } 2>/dev/null; then
+if [ "$#" -gt 0 ] || [ -t 0 ] || ! : 17>&2 || ! { : 17<&0 18>&1 19>&1; } 2>/dev/null; then
     load_settings "$@"
     if [ "$#" -gt 0 ]; then
         cortado_cli_dispatch "$@"

@@ -111,7 +111,7 @@ Then set it in `cortado.conf` like any other setting: `FOLDER_LABEL="in"`. Your 
 - Anything written to stderr stays off the statusline. With `DEBUG_MODE="true"`, it goes to `cortado.log` in your Claude config directory, prefixed with the module ID. Only what was written before your function returned is logged: a background process it leaves running can keep writing, but that output is dropped.
 - If the function exits with an error, Cortado leaves the segment out and, in debug mode, logs the exit code.
 - The function runs on every redraw, so keep it fast. To branch by platform, test `$CORTADO_OS` (`darwin` or `linux`) rather than calling `uname`.
-- When a statusline runs out of time (`RENDER_TIMEOUT`), Cortado stops it together with any background process your module started.
+- When a statusline runs out of time (`RENDER_TIMEOUT`), Cortado stops it together with any background process your module started, except one in a process group or session of its own (a job started under `set -m`, for example).
 
 ## Permissions
 

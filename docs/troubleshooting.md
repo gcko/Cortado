@@ -50,7 +50,7 @@ The sections below cover the same problems in more detail.
 
 ## The line ends in `Timed out`
 
-Cortado gives each statusline 6 seconds. When they run out, it prints the readings it has, `--` for the rest, and the module that took the most time:
+Cortado gives each statusline 6 seconds. One or two seconds after they run out, it prints the readings it has, `--` for the rest, and the module that took the most time:
 
 ```
 📁 app | 📊 ██░░░░░░ 25% 🟢 (110k→⚡) | git -- | model -- | Timed out: git
@@ -60,6 +60,7 @@ The attempt is stopped, and nothing it was still working on is kept. A reading t
 
 - `Stopped: git` in place of `Timed out: git` means the attempt ended early, usually because something killed it.
 - `Timed out: startup` means the time went before the first module ran, for example on a slow config or a busy machine.
+- `cortado: stopped while starting` means the attempt ended before it reached any module.
 - `cortado: timed out while starting` means Cortado got stuck before it reached any module, for example in a user config run as Bash.
 
 ## `Config refused` or `Config partly read`
