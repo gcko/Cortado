@@ -64,6 +64,7 @@ fake() {
 }
 taken() { cat "$TEST_BASE/taken"; }
 PROCESS_SAMPLES=8
+PROCESS_CALIBRATION_SAMPLES=8
 
 fake 25 -99 20 1
 status=0

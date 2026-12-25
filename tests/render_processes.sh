@@ -17,14 +17,16 @@
 # The lowest counts measured, with no slack. Lower them when a change saves
 # processes. An empty budget fails and prints what to put here.
 # Linux: set both from the Ubuntu CI step, which prints them.
-PROCESS_BUDGET_DARWIN_DEFAULT=
-PROCESS_BUDGET_DARWIN_BARE=
+PROCESS_BUDGET_DARWIN_DEFAULT=41
+PROCESS_BUDGET_DARWIN_BARE=35
 PROCESS_BUDGET_LINUX_DEFAULT=
 PROCESS_BUDGET_LINUX_BARE=
 
 PROCESS_CALIBRATION=20
 # A series stops at either limit, so a failing step stays under a minute.
 PROCESS_SAMPLES=${PROCESS_SAMPLES:-100}
+# A calibration sample is cheap, and a busy machine seldom gives an exact one.
+PROCESS_CALIBRATION_SAMPLES=${PROCESS_CALIBRATION_SAMPLES:-500}
 PROCESS_SECONDS=${PROCESS_SECONDS:-20}
 
 # count_processes <stdin file> <output file> <command...> - print how many
@@ -73,14 +75,15 @@ process_sample() {
         CLAUDE_CONFIG_DIR="$scratch/$kind.config"
         /bin/bash "$process_tree/cortado.sh")
     # The first render warms the caches. Only the second is counted.
-    count_processes "$scratch/$kind.payload" "$scratch/$kind.out" "${command[@]}" >/dev/null &&
+    if count_processes "$scratch/$kind.payload" "$scratch/$kind.out" "${command[@]}" >/dev/null &&
         count=$(count_processes "$scratch/$kind.payload" "$scratch/$kind.out" "${command[@]}") &&
-        process_render_is_complete "$kind" "$scratch/$kind.out" || {
-        printf 'The %s render failed, so it cannot be counted:\n' "$kind" >&2
-        cat "$scratch/$kind.out" >&2
-        return 1
-    }
-    printf '%s\n' "$count"
+        process_render_is_complete "$kind" "$scratch/$kind.out"; then
+        printf '%s\n' "$count"
+        return 0
+    fi
+    printf 'The %s render failed, so it cannot be counted:\n' "$kind" >&2
+    cat "$scratch/$kind.out" >&2
+    return 1
 }
 
 # A render that lost a module starts fewer processes, so look for each reading.
@@ -128,7 +131,7 @@ process_fixtures() {
 # least one equal to it.
 calibrate_process_counter() {
     local i count lowest='' expected="$PROCESS_CALIBRATION" started=$SECONDS
-    for ((i = 0; i < PROCESS_SAMPLES; i++)); do
+    for ((i = 0; i < PROCESS_CALIBRATION_SAMPLES; i++)); do
         count=$(process_sample calibration) || return 1
         # The process IDs wrapped around.
         [ "$count" -ge 0 ] || continue
