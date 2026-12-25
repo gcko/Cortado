@@ -175,7 +175,7 @@ cancel() {
     new_case "cancel-$signal-$3" 'MODULE_ORDER="model,stuck"' 'RENDER_TIMEOUT=20' "DEBUG_MODE=$3"
     # Bash cannot trap a signal it inherits as ignored, as a background job may.
     CLAUDE_CONFIG_DIR="$config" TMPDIR="$case_dir/tmp" perl -e '
-        $SIG{$_} = "DEFAULT" for qw(TERM HUP); alarm 25; exec @ARGV' \
+        $SIG{$_} = "DEFAULT" for qw(TERM INT HUP); alarm 25; exec @ARGV' \
         /bin/bash "$PROJECT_ROOT/cortado.sh" < "$case_dir/payload" > "$case_dir/out" 2> "$case_dir/err" &
     pid=$!
     for ((i = 0; i < 400; i++)); do
