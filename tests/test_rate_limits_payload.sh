@@ -36,7 +36,7 @@ sandbox() {
 # render <sandbox> <payload>
 render() {
     printf '%s' "$2" | CLAUDE_CONFIG_DIR="$1" CACHE_DIR="$1/cortado-cache" \
-        /bin/bash "$PROJECT_ROOT/cortado.sh" 2>&1 | sed $'s/\x1b\\[[0-9;]*m//g'
+        bounded_bash "$PROJECT_ROOT/cortado.sh" 2>&1 | sed $'s/\x1b\\[[0-9;]*m//g'
 }
 
 NOW=$(date +%s)

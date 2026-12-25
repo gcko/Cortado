@@ -92,7 +92,7 @@ EOF
 render_git() {
     printf '%s' "$1" | PATH="$TEST_BASE/bin:$PATH" REAL_GIT="$real_git" \
         GIT_STATUS_LOG="$TEST_BASE/status.log" CLAUDE_CONFIG_DIR="$render_config" \
-        CACHE_DIR="$render_config/cortado-cache" /bin/bash "$SCRIPT_DIR/cortado.sh"
+        CACHE_DIR="$render_config/cortado-cache" bounded_bash "$SCRIPT_DIR/cortado.sh"
 }
 
 status_calls() {

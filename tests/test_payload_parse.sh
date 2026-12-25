@@ -65,7 +65,7 @@ render() {
     fi
     rendered=$(cd "$scratch/workspace" &&
         printf '%s' "$payload" | PATH="$scratch/bin:$PATH" CLAUDE_CONFIG_DIR="$sandbox" \
-            CACHE_DIR="$sandbox/cortado-cache" /bin/bash "$PROJECT_ROOT/cortado.sh" 2>"$sandbox/stderr")
+            CACHE_DIR="$sandbox/cortado-cache" bounded_bash "$PROJECT_ROOT/cortado.sh" 2>"$sandbox/stderr")
     assert_eq "the renderer emits no diagnostics" "" "$(cat "$sandbox/stderr")"
 }
 
@@ -237,12 +237,77 @@ check_callback() {
     fds_seen="$out"
 }
 check_callback 'worker pipe' ''
+case " $fds_seen " in
+    *" 5 "* | *" 9 "*) fail "worker pipe: the spare pipe ends (fds 5 and 9) are closed ($fds_seen)" ;;
+    *) pass "worker pipe: the spare pipe ends (fds 5 and 9) are closed" ;;
+esac
+
+# The parser must end with the render: it reads until the last write end
+# closes, so one it kept itself would leave it running.
+mkdir -p "$scratch/parser-end/bin"
+cat > "$scratch/parser-end/bin/jq" <<'SHIM'
+#!/bin/bash
+"$REAL_JQ" "$@"
+: > "$CLAUDE_CONFIG_DIR/jq.ended"
+SHIM
+chmod 700 "$scratch/parser-end/bin/jq"
+(
+    # shellcheck source=modules/utils.sh
+    . "$PROJECT_ROOT/modules/utils.sh"
+    PATH="$scratch/parser-end/bin:$PATH" CLAUDE_CONFIG_DIR="$scratch/parser-end" \
+        with_payload_context inspect_context <<< '{}' > /dev/null
+)
+for ((i = 0; i < 100; i++)); do
+    [ ! -e "$scratch/parser-end/jq.ended" ] || break
+    sleep 0.05
+done
+if [ -e "$scratch/parser-end/jq.ended" ]; then pass "the parser ends with the render"
+else
+    fail "the parser is still running after the render"
+    pkill -f "$scratch/parser-end/bin/jq"
+fi
 check_callback 'no parser pipe' "$scratch/no-fifo:"
 case " $fds_seen " in
     *" 6 "* | *" 7 "*) fail "no parser pipe: the parser's fds 6 and 7 are closed ($fds_seen)" ;;
     *) pass "no parser pipe: the parser's fds 6 and 7 are closed" ;;
 esac
 unset fds_seen
+
+# The parser's reader can end before it reaches the pipe. An open that waits
+# for that reader then returns only if SIGCHLD lands while it waits, and waits
+# forever when the signal came first (#106). Force it: the reader's first
+# command exits, and SIGCHLD is blocked, so no signal can end a wait.
+cat > "$scratch/early-exit.sh" <<'SCRIPT'
+. "$1/modules/utils.sh"
+# A DEBUG trap changes nothing in this shell. In the reader's process (not the
+# top one) it exits before the reader's first command.
+top=$$
+end_the_reader() {
+    local shell
+    case "$1" in exec\ *) ;; *) return 0 ;; esac
+    # Not from $( ), which would report that subshell.
+    /bin/sh -c 'echo "$PPID"' > "$CLAUDE_CONFIG_DIR/shell"
+    read -r shell < "$CLAUDE_CONFIG_DIR/shell"
+    [ "$shell" != "$top" ] || return 0
+    : > "$CLAUDE_CONFIG_DIR/forced"
+    exit 1
+}
+set -T
+trap 'end_the_reader "$BASH_COMMAND"' DEBUG
+report() { printf 'rendered context %s\n' "$CTX_CONTEXT_PERCENT"; }
+# Larger than a pipe's buffer: writing to the ended parser must fail, which it
+# cannot while this shell still holds a read end.
+printf -v pad '%0200000d' 0
+with_payload_context report <<< '{"context_window":{"used_percentage":42},"pad":"'"$pad"'"}'
+SCRIPT
+mkdir -p "$scratch/early-exit"
+bounded_prefix
+out=$(CLAUDE_CONFIG_DIR="$scratch/early-exit" TMPDIR="$scratch/tmp" "${BOUNDED[@]}" \
+    perl -MPOSIX -e 'sigprocmask(SIG_BLOCK, POSIX::SigSet->new(SIGCHLD)) or die; exec @ARGV' \
+    /bin/bash "$scratch/early-exit.sh" "$PROJECT_ROOT" 2>&1)
+assert_eq "a parser that ends before the pipe opens does not stall the render" 'rendered context -' "$out"
+if [ -e "$scratch/early-exit/forced" ]; then pass "the early parser exit was forced"
+else fail "the early parser exit was not forced"; fi
 
 export FAIL_JQ=true
 assert_eq "failed jq freezes the absence sentinels" "$readonly_missing" "$(inspect_payload '{}')"

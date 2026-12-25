@@ -40,7 +40,7 @@ render() {
     payload=$(jq -n --arg dir "$sandbox" '{workspace:{current_dir:$dir},model:{display_name:"Fixture"}}')
     printf '%s\n' "$payload" |
         CLAUDE_CONFIG_DIR="$sandbox" CURL_LOG="$TEST_DIR/curl-calls" PATH="$TEST_DIR/bin:$PATH" \
-        /bin/bash "$script" 2>&1 | sed $'s/\x1b\\[[0-9;]*m//g'
+        bounded_bash "$script" 2>&1 | sed $'s/\x1b\\[[0-9;]*m//g'
 }
 
 curl_calls() {

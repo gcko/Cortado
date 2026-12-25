@@ -46,7 +46,7 @@ now=$(/bin/date +%s)
 
 render() {
     printf '%s' "$1" | PATH="$TEST_BASE/bin:$PATH" TEST_NOW="$((now + $2))" \
-        CLAUDE_CONFIG_DIR="$sb" CACHE_DIR="$sb/cortado-cache" /bin/bash "$PROJECT_ROOT/cortado.sh" 2>&1
+        CLAUDE_CONFIG_DIR="$sb" CACHE_DIR="$sb/cortado-cache" bounded_bash "$PROJECT_ROOT/cortado.sh" 2>&1
 }
 
 check() {

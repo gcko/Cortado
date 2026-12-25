@@ -516,7 +516,7 @@ assert_eq "a Git update that retires a module exits 0" 0 "$git_update_status"
 assert_eq "a Git update removes the retired module from the runtime" "" \
     "$(ls "$active/modules/zz-retired.sh" 2>/dev/null)"
 assert_eq "a Git update renders the tagged release" \
-    "$(printf '{}\n' | /bin/bash "$src/cortado.sh")" "$active_output"
+    "$(printf '{}\n' | bounded_bash "$src/cortado.sh")" "$active_output"
 assert_eq "a Git update that retires a module advances VERSION" 2.0.0 "$(cat "$active/VERSION")"
 assert_rc "a Git update that retires a module keeps the generated config" 0 \
     cmp "${cfg%/config}/conf.before" "$active/cortado.conf"
@@ -1253,7 +1253,7 @@ for scenario in writable-destination refused-source; do
     if [ "$scenario" = writable-destination ]; then
         for attempt in first second; do
             legacy_render=$(printf '%s' "$legacy_payload" | CLAUDE_CONFIG_DIR="$legacy_root" CACHE_DIR="$legacy_root/cortado-cache" \
-                /bin/bash "$legacy_root/cortado/cortado.sh" 2>/dev/null)
+                bounded_bash "$legacy_root/cortado/cortado.sh" 2>/dev/null)
             assert_eq "installed statusline reads the trusted legacy link on the $attempt render" 'LEGACY Opus' "$legacy_render"
             assert_rc "installer and $attempt render leave the trusted legacy link unshadowed" \
                 1 test -e "$legacy_root/cortado.conf"

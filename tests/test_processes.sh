@@ -65,7 +65,7 @@ render() (
 
 render_sample() {
     set -o pipefail
-    printf '%s' '{"cwd":"/nonexistent"}' | /bin/bash "$TEST_BASE/runtime/cortado.sh" 2>&1 |
+    printf '%s' '{"cwd":"/nonexistent"}' | bounded_bash "$TEST_BASE/runtime/cortado.sh" 2>&1 |
         sed $'s/\x1b\\[[0-9;]*m//g'
 }
 

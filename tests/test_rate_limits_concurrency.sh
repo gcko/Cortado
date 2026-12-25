@@ -23,7 +23,7 @@ sandbox() {
 }
 
 render() {
-    printf '%s' "$2" | CLAUDE_CONFIG_DIR="$1" /bin/bash "$PROJECT_ROOT/cortado.sh" 2>&1 \
+    printf '%s' "$2" | CLAUDE_CONFIG_DIR="$1" bounded_bash "$PROJECT_ROOT/cortado.sh" 2>&1 \
         | sed $'s/\x1b\\[[0-9;]*m//g'
 }
 

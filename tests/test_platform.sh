@@ -58,7 +58,7 @@ log_render() (
     printf '%s\n' "$order" 'COLOR_THEME="monochrome"' 'DEBUG_MODE=true' 'CORTADO_OS=msys' > "$sb/cortado.conf"
     chmod 600 "$sb/cortado.conf"
     printf '%s' "$payload" | PATH="$TEST_BASE/bin:$PATH" CLAUDE_CONFIG_DIR="$sb" CACHE_DIR="$sb/cortado-cache" \
-        /bin/bash "$PROJECT_ROOT/cortado.sh" >/dev/null 2>&1
+        bounded_bash "$PROJECT_ROOT/cortado.sh" >/dev/null 2>&1
     cat "$sb/cortado.log" 2>/dev/null
 )
 assert_contains 'debug mode names the refused value and the platform used' \
@@ -143,7 +143,7 @@ chmod 700 "$partial_cfg"
 printf '%s\n' 'MODULE_ORDER="probe"' > "$partial_cfg/cortado.conf"
 chmod 600 "$partial_cfg/cortado.conf"
 assert_eq 'a missing utils.sh does not stub the mtime helper to 0' 'mtime=1577836800' \
-    "$(printf '{}' | CLAUDE_CONFIG_DIR="$partial_cfg" CACHE_DIR="$partial_cfg/cortado-cache" /bin/bash "$partial/cortado.sh" 2>/dev/null)"
+    "$(printf '{}' | CLAUDE_CONFIG_DIR="$partial_cfg" CACHE_DIR="$partial_cfg/cortado-cache" bounded_bash "$partial/cortado.sh" 2>/dev/null)"
 
 printf '\nResults: %s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

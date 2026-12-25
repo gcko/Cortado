@@ -228,7 +228,7 @@ assert_not_contains 'a good release: settings.json never names the temp dir' "$t
 assert_contains 'a good release: settings.json runs the installed copy' "cortado/cortado.sh" "$(cat "$cfg/settings.json" 2>/dev/null)"
 assert_empty 'a good release: leaves no temp dir' "$(ls -A "$tmp")"
 rendered=$(printf '%s' "$PAYLOAD" | HOME="$home" CLAUDE_CONFIG_DIR="$cfg" CACHE_DIR="$cfg/cortado-cache" \
-    /bin/bash "$cfg/cortado/cortado.sh" 2>&1 | sed $'s/\x1b\\[[0-9;]*m//g')
+    bounded_bash "$cfg/cortado/cortado.sh" 2>&1 | sed $'s/\x1b\\[[0-9;]*m//g')
 assert_contains 'a good release: the installed statusline renders' "Fixture Model" "$rendered"
 # get-cortado's own requests write into its temp dir; the installer's preview
 # runs the statusline, whose update module makes one more.

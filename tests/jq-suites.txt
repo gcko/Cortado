@@ -60,3 +60,4 @@ test_get_cortado.sh
 !test_brightness.sh     its {"min"=...} fixtures are ioreg text, not JSON; the brightness module never runs jq
 !test_docker.sh         its {"currentContext":...} fixtures are Docker config.json, which docker.sh reads with Perl JSON::PP, not jq
 !test_ci_gate.sh        tests the CI scripts and workflow text in a fake repository; jq never runs
+!test_bounded.sh        its payload is an empty object and its render never gets a jq reply

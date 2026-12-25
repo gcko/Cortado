@@ -243,7 +243,7 @@ render() {
     payload="${2:-$payload}"
     local TIMEFORMAT='%3R'
     { time printf '%s' "$payload" | LC_ALL=C TEST_SAMPLE="$sample" \
-        /bin/bash "$PROJECT_ROOT/cortado.sh" > "$sb/output" 2> "$sb/stderr"; } 2> "$sb/elapsed"
+        bounded_bash "$PROJECT_ROOT/cortado.sh" > "$sb/output" 2> "$sb/stderr"; } 2> "$sb/elapsed"
 }
 
 render_is() {

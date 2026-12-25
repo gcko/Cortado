@@ -86,7 +86,7 @@ EOF
 chmod 600 "$CLAUDE_CONFIG_DIR/cortado.conf"
 payload='{"workspace":{"current_dir":"/tmp"},"model":{"display_name":"Opus"}}'
 for id in one two; do
-    printf '%s' "$payload" | TEST_RUNTIME_DIAGNOSTIC="concurrent diagnostic $id" /bin/bash "$RUNTIME_TREE/cortado.sh" \
+    printf '%s' "$payload" | TEST_RUNTIME_DIAGNOSTIC="concurrent diagnostic $id" bounded_bash "$RUNTIME_TREE/cortado.sh" \
         > "$TEST_BASE/$id.out" 2> "$TEST_BASE/$id.err" &
     if [ "$id" = one ]; then first_pid=$!; else second_pid=$!; fi
 done

@@ -297,7 +297,7 @@ assert_eq 'the update leaves nothing beside the config directory' '' \
 run "$cmd" version
 assert_eq 'cortado version reads the release' 99.0.0 "$out"
 render=$(printf '%s' '{"workspace":{"current_dir":"/tmp"},"model":{"display_name":"Test"}}' |
-    HOME="$home" CLAUDE_CONFIG_DIR="$cfg" CACHE_DIR="$cfg/cortado-cache" PATH="$BASE_PATH" /bin/bash "$runtime/cortado.sh" 2>&1)
+    HOME="$home" CLAUDE_CONFIG_DIR="$cfg" CACHE_DIR="$cfg/cortado-cache" PATH="$BASE_PATH" bounded_bash "$runtime/cortado.sh" 2>&1)
 assert_contains 'the updated copy still renders' 'Test' "$render"
 
 # An older installed copy without install.sh: explained, no request.

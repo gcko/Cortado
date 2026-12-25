@@ -42,6 +42,12 @@ payload=$(jq -cn --arg cwd "$TEST_BASE/workspace" '{
 version=$(tr -d '[:space:]' < "$PROJECT_ROOT/VERSION")
 PASS=0
 FAIL=0
+fail() {
+    FAIL=$((FAIL + 1))
+    printf 'FAIL: %s\n' "$1"
+}
+# shellcheck source=tests/lib/bounded.sh
+. "$TEST_DIR/lib/bounded.sh"
 
 make_sandbox() {
     local sb
@@ -55,10 +61,12 @@ make_sandbox() {
 render() {
     local sb="$1"
     shift
+    local BOUNDED
+    bounded_prefix
     printf '%s' "$payload" | env -i PATH="$PATH" HOME="$TEST_BASE/home" TMPDIR="$sb" \
         LC_ALL=C.UTF-8 TZ=UTC DOCKER_CONFIG="$DOCKER_CONFIG" CORTADO_GOLDEN_UNAME="$host_uname" \
         CLAUDE_CONFIG_DIR="$sb" CACHE_DIR="$sb/cortado-cache" "$@" \
-        /bin/bash "$PROJECT_ROOT/cortado.sh" > "$sb/actual" 2> "$sb/stderr"
+        "${BOUNDED[@]}" /bin/bash "$PROJECT_ROOT/cortado.sh" > "$sb/actual" 2> "$sb/stderr"
 }
 
 assert_output() {

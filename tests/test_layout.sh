@@ -23,7 +23,7 @@ render() (
     cd "$workspace" || return 1
     printf '%s' "$payload" |
         LC_ALL="$render_locale" CLAUDE_CONFIG_DIR="$sb" CACHE_DIR="$sb/cortado-cache" \
-        /bin/bash "$PROJECT_ROOT/cortado.sh"
+        bounded_bash "$PROJECT_ROOT/cortado.sh"
 )
 
 payload='{"workspace":'"$workspace_json"',"model":{"display_name":"Opus"}}'

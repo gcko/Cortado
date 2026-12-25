@@ -190,7 +190,7 @@ render() {
     esac
     printf '%s\n' 'LAYOUT_MODE="none"' 'MODULE_MODEL="true"' "$@" > "$sb/cortado.conf"
     chmod 600 "$sb/cortado.conf"
-    printf '%s' "$PAYLOAD" | PATH="$tool_path" TMPDIR="$tmpdir" /bin/bash "$tree/cortado.sh" \
+    printf '%s' "$PAYLOAD" | PATH="$tool_path" TMPDIR="$tmpdir" bounded_bash "$tree/cortado.sh" \
         > "$sb/stdout" 2> "$sb/stderr"
     result=$?
     out=$(sed $'s/\x1b\\[[0-9;]*m//g' "$sb/stdout")

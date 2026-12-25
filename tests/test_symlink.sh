@@ -36,9 +36,11 @@ new_config() {
 
 # render <command...>: the statusline with colour escapes removed; err holds stderr.
 render() {
+    local BOUNDED
+    bounded_prefix
     new_config
     printf '%s' "$PAYLOAD" | CLAUDE_CONFIG_DIR="$cfg" CACHE_DIR="$cfg/cortado-cache" \
-        "$@" > "$TEST_BASE/out" 2> "$TEST_BASE/err"
+        "${BOUNDED[@]}" "$@" > "$TEST_BASE/out" 2> "$TEST_BASE/err"
     rendered_status=$?
     rendered=$(sed $'s/\x1b\\[[0-9;]*m//g' "$TEST_BASE/out")
     err=$(cat "$TEST_BASE/err")
