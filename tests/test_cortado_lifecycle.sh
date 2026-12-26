@@ -1243,7 +1243,9 @@ assert_eq "a file added to the installer's copy does not make it a clone" yes "$
 
 longer="timeout 5 $own"
 ln -s "$cfg" "$root/linked config" || exit 1
-assert_eq 'a longer line with the physical path of a linked config directory' yes "$(cfg="$root/linked config"; overwritten_by "$longer")"
+cfg="$root/linked config"
+assert_eq 'a longer line with the physical path of a linked config directory' yes "$(overwritten_by "$longer")"
+cfg="$home/.claude"
 assert_eq "a longer line with the installer's copy" yes "$(overwritten_by "$longer" "$root/saved/installed")"
 assert_eq 'a longer line with a clone is an earlier one' no "$(overwritten_by "$longer" "$root/saved/clone")"
 
