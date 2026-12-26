@@ -1476,9 +1476,11 @@ take_record() {
 # its own session, so it is not touched. Each signal is repeated while any
 # member is left: one that is forking can miss a group signal (seen on macOS).
 stop_render() {
+    # A second signal must not cut this short. Nor must the timer of the read
+    # that the first one interrupted: Bash 3.2 leaves it running, and when it
+    # fires jumps out of the trap and back into the caller of that read.
+    trap '' TERM INT HUP ALRM
     local record signal i dir
-    # A second signal must not cut this short.
-    trap '' TERM INT HUP
     while [ -z "$render_group" ] && IFS= read -r -d '' -t 2 record <&19; do
         take_record "$record"
     done
@@ -1580,6 +1582,10 @@ cortado_supervise() {
     exec 17>&- 18>&- 19>&-
     exec 18>&1
     exec 19< <(start_render)
+    # Bash 3.2 puts back the old action for ALRM before it stops the timer of
+    # read -t. By default a timer that fires in between ends the script. Set
+    # here, so that the render does not inherit it.
+    trap : ALRM
 
     # Each wait is for a second at most and counts as one at most, however far
     # SECONDS moved: the machine may have slept, or its clock been set. The count

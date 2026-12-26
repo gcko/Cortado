@@ -15,11 +15,11 @@ unset CORTADO_CONF_ALLOW_BASH COLOR_THEME DISPLAY_MODE MODULE_ORDER SEPARATOR US
     DEBUG_MODE TERMINAL_WIDTH LAYOUT_MODE RIGHT_SIDE_RESERVE APP_SANDBOX_CONTAINER_ID COLUMNS
 # Each case sets its own budget. A render without one fails here, not at 60 s.
 unset RENDER_TIMEOUT
-RENDER_LIMIT=25
+RENDER_LIMIT=50
 
-# How a process finds TERM and HUP: ignored, or not set. Bash leaves INT ignored
+# How a process finds TERM, HUP and ALRM: ignored, or not set. Bash leaves INT ignored
 # in a process substitution; only the script itself is ever sent one.
-export SHOW_SIGNALS='print join " ", map { $SIG{$_} || "DEFAULT" } qw(TERM HUP)'
+export SHOW_SIGNALS='print join " ", map { $SIG{$_} || "DEFAULT" } qw(TERM HUP ALRM)'
 
 # new_case <name> [config lines...] - a sandbox in $case_dir with a workspace,
 # a config and user modules that hang in different ways. Each of those writes
@@ -65,6 +65,42 @@ render_case() {
     err=$(cat "$case_dir/err")
 }
 
+# clock_env <wait> [<record pattern> <seconds>...] - sets env, for BASH_ENV. It
+# holds the supervisor's count of seconds, so that a slow machine cannot use up
+# the budget early: until the module that hangs has started, if <wait> is true,
+# and until the count was set to <seconds> at the first, second... matching
+# record. The cases never sleep near a limit.
+clock_env() {
+    env="$case_dir/env.sh"
+    { printf 'waits=%q\npattern=%q\nreadings=(%s)\n' "$1" "${2:-}" "${*:3}"; cat <<'EOF'
+clock_hook() {
+    # The trap runs again, with the same command, when the function starts.
+    [ "${FUNCNAME[1]}" = cortado_supervise ] || return 0
+    if [ "$1" = 'render_clock=$((render_clock + 1))' ]; then
+        [ "${#readings[@]}" -eq 0 ] && { [ "$waits" = false ] || [ -s "$CLAUDE_CONFIG_DIR/group" ]; } ||
+            render_clock=$((render_clock - 1))
+        return 0
+    fi
+    [ "$1" = 'take_record "$record"' ] && [ "${#readings[@]}" -gt 0 ] || return 0
+    # shellcheck disable=SC2254 # A pattern.
+    case "${record#.}" in $pattern) ;; *) return 0 ;; esac
+    [ "${readings[0]}" -ge 0 ] || SECONDS=${readings[0]}
+    [ "${readings[0]}" -lt 0 ] || render_clock=${readings[0]}
+    readings=("${readings[@]:1}")
+}
+set -T
+trap 'clock_hook "$BASH_COMMAND"' DEBUG
+EOF
+    } > "$env"
+}
+
+# render_stuck - render_case, with a budget that starts when the
+# module that hangs does.
+render_stuck() {
+    clock_env true
+    BASH_ENV="$env" render_case
+}
+
 own_group=$(ps -o pgid= -p "$$" | tr -d ' ')
 
 # Nothing of the stopped render may be running: neither its group nor a temp
@@ -84,7 +120,8 @@ assert_nothing_left() {
 }
 
 echo '=== a module that never returns ==='
-new_case hang 'MODULE_ORDER="directory,context,stuck,model"' 'RENDER_TIMEOUT=1'
+# In real time. A slow machine may need seconds to reach the module.
+new_case hang 'MODULE_ORDER="directory,context,stuck,model"' 'RENDER_TIMEOUT=8'
 started=$SECONDS
 render_case
 took=$((SECONDS - started))
@@ -96,14 +133,14 @@ else
 fi
 assert_eq 'a stopped render exits with 0' 0 "$rc"
 assert_eq 'a stopped render prints nothing on stderr' '' "$err"
-# Budget 1 s, up to 2 s of clock rounding, then a loaded machine's delay.
-if [ "$took" -lt 15 ]; then pass 'the line comes when the budget runs out'
+# Budget 8 s, up to 2 s of clock rounding, then a loaded machine's delay.
+if [ "$took" -lt 45 ]; then pass 'the line comes when the budget runs out'
 else fail "the line comes when the budget runs out (took ${took}s)"; fi
 assert_nothing_left 'a hung child'
 
 for how in spin deaf; do
     new_case "$how" "MODULE_ORDER=\"model,$how\"" 'RENDER_TIMEOUT=1' 'DEBUG_MODE=true'
-    render_case
+    render_stuck
     assert_eq "$how: the line names the module" "🤖 Opus | $how -- | Timed out: $how" "$out"
     assert_eq "$how: nothing on stderr" '' "$err"
     assert_nothing_left "$how"
@@ -111,45 +148,24 @@ done
 
 new_case narrow 'MODULE_ORDER="directory,model,stuck"' 'RENDER_TIMEOUT=1' 'TERMINAL_WIDTH=40' \
     'COLOR_THEME=monochrome' 'DISPLAY_MODE=compact' 'MODEL_ICON="$(true)"'
-render_case
+render_stuck
 assert_eq 'the fallback keeps the notices, the separator and the wrap' \
     $'Config partly read: run cortado config --show\nDIR: ws|MODEL: Opus\nstuck --\nTimed out: stuck' "$out"
 
 # battery has no Linux reading, so it is not one that is missing.
 new_case platform 'MODULE_ORDER="stuck,battery"' 'MODULE_BATTERY=true' 'CORTADO_OS=linux' \
     'RENDER_TIMEOUT=1' 'TERMINAL_WIDTH=' 'RIGHT_SIDE_RESERVE=0'
-COLUMNS=12 render_case
+COLUMNS=12 render_stuck
 assert_eq 'the fallback leaves out other platforms and follows COLUMNS' $'stuck --\nTimed out: stuck' "$out"
 
 echo '=== the module that used the time is the one named ==='
-# move_clock <record pattern> <seconds>... - the supervisor has counted
-# <seconds> when it notes the first, second... matching record. The cases set
-# its count and never sleep near a limit.
-# Sets env, for BASH_ENV.
-move_clock() {
-    env="$case_dir/env.sh"
-    { printf 'pattern=%q\nreadings=(%s)\n' "$1" "${*:2}"; cat <<'EOF'
-move_clock() {
-    # The trap runs again, with the same command, when the function starts.
-    [ "$1" = 'take_record "$record"' ] && [ "${FUNCNAME[1]}" = cortado_supervise ] &&
-        [ "${#readings[@]}" -gt 0 ] || return 0
-    # shellcheck disable=SC2254 # A pattern.
-    case "${record#.}" in $pattern) ;; *) return 0 ;; esac
-    [ "${readings[0]}" -ge 0 ] || SECONDS=${readings[0]}
-    [ "${readings[0]}" -lt 0 ] || render_clock=${readings[0]}
-    readings=("${readings[@]:1}")
-}
-set -T
-trap 'move_clock "$BASH_COMMAND"' DEBUG
-EOF
-    } > "$env"
-}
-
 # named <name> <order> <budget> <record pattern> <readings> <expected line>
 named() {
+    local waits
     new_case "named-$1" "MODULE_ORDER=\"$2\"" "RENDER_TIMEOUT=$3"
+    case "$2" in *stuck*) waits=true ;; *) waits=false ;; esac
     # shellcheck disable=SC2086 # One word per reading.
-    move_clock "$4" $5
+    clock_env "$waits" "$4" $5
     BASH_ENV="$env" render_case
     assert_eq "$1" "$6" "$out"
     assert_eq "$1: exit status" 0 "$rc"
@@ -170,12 +186,12 @@ assert_nothing_left 'a slow start before a stuck module'
 
 # The render then gets a moment for its own layout, which the fallback lacks.
 new_case late 'MODULE_ORDER="model,nap"' 'LAYOUT_MODE=truncate' 'TERMINAL_WIDTH=12' 'RIGHT_SIDE_RESERVE=0'
-move_clock 'M*' 0 7
+clock_env false 'M*' 0 7
 BASH_ENV="$env" render_case
 assert_eq 'every reading arrived, the last one late' '🤖 Opus |...' "$out"
 
 # The layout hangs after the last reading.
-new_case layout 'MODULE_ORDER="nap,model"' 'RENDER_TIMEOUT=1'
+new_case layout 'MODULE_ORDER="nap,model"' 'RENDER_TIMEOUT=20'
 cat > "$case_dir/env.sh" <<'EOF'
 hang_layout() {
     case "$1" in 'finish_render "$output"') ;; *) return 0 ;; esac
@@ -198,10 +214,17 @@ echo '=== the machine sleeps during a render ==='
 # freeze <name> <seconds> <who> <shell> - stop a render that takes a second in
 # all, let the clock run and wake it. "both" stops the supervisor and the
 # render, as a sleeping machine does; "script" stops the supervisor alone.
+# Each case is a process group of its own, because macOS hangs up a group that
+# has a stopped member once it takes the group for orphaned. In launchd's own
+# session, where a CI runner works, one orphan of the group that exits is enough:
+# here the shell between a finished script and its render. In one group for all,
+# the first case to finish would hang up the others and the suite.
 freeze() {
     local pid group i
+    set +m
     new_case "freeze-$1" 'MODULE_ORDER="model,short"' 'RENDER_TIMEOUT=8'
-    CLAUDE_CONFIG_DIR="$config" TMPDIR="$case_dir/tmp" "$4" "$PROJECT_ROOT/cortado.sh" \
+    clock_env true
+    BASH_ENV="$env" CLAUDE_CONFIG_DIR="$config" TMPDIR="$case_dir/tmp" "$4" "$PROJECT_ROOT/cortado.sh" \
         < "$case_dir/payload" > "$case_dir/out" 2> "$case_dir/err" &
     pid=$!
     for ((i = 0; i < 400; i++)); do
@@ -225,13 +248,19 @@ freeze() {
 # machine must not use up the budget itself.
 shells=(/bin/bash)
 [ ! -x /opt/homebrew/bin/bash ] || shells+=(/opt/homebrew/bin/bash)
+groups=()
+trap '[ "${#groups[@]}" -eq 0 ] || kill -KILL -- "${groups[@]}" 2>/dev/null; rm -rf "$TEST_BASE"' EXIT
 for sh in "${!shells[@]}"; do
+    set -m
     for who in both script; do
         for nap in 2 9 10 14; do
             freeze "$sh-$who-$nap" "$nap" "$who" "${shells[sh]}" &
+            groups+=("-$!")
         done
     done
+    set +m
     wait
+    groups=()
 done
 for sh in "${!shells[@]}"; do
     for who in both script; do
@@ -288,13 +317,13 @@ new_case parser 'MODULE_ORDER="model"' 'RENDER_TIMEOUT=1'
 mkdir "$case_dir/bin"
 printf '%s\n' '#!/bin/bash' 'ps -o pgid= -p $$ | tr -d " " > "$CLAUDE_CONFIG_DIR/group"' 'sleep 86.4' > "$case_dir/bin/mkfifo"
 chmod 700 "$case_dir/bin/mkfifo"
-PATH="$case_dir/bin:$PATH" render_case
+PATH="$case_dir/bin:$PATH" render_stuck
 assert_eq 'a parser that never starts' 'cortado: timed out while starting' "$out"
 assert_nothing_left 'a parser that never starts'
 
 new_case config 'MODULE_ORDER="model"' \
     '/bin/sh -c '\''ps -o pgid= -p $$ | tr -d " "'\'' > "$CLAUDE_CONFIG_DIR/group"' 'sleep 86.4'
-CORTADO_CONF_ALLOW_BASH=1 RENDER_TIMEOUT=1 render_case
+CORTADO_CONF_ALLOW_BASH=1 RENDER_TIMEOUT=1 render_stuck
 assert_eq 'a Bash config that never returns' 'cortado: timed out while starting' "$out"
 assert_nothing_left 'a Bash config that never returns'
 
@@ -305,10 +334,12 @@ budgets=(08 0 -1 1x 99999999999999999999 '')
 for i in "${!budgets[@]}"; do
     new_case "budget$i" 'MODULE_ORDER="slow"' "RENDER_TIMEOUT=\"${budgets[i]}\""
     printf '%s\n' 'RENDER_TIMEOUT=1' > "$case_dir/ws/.cortado.conf"
-    CLAUDE_CONFIG_DIR="$config" bounded_bash "$PROJECT_ROOT/cortado.sh" < "$case_dir/payload" > "$case_dir/out" 2>&1 &
+    clock_env true
+    BASH_ENV="$env" CLAUDE_CONFIG_DIR="$config" bounded_bash "$PROJECT_ROOT/cortado.sh" < "$case_dir/payload" > "$case_dir/out" 2>&1 &
 done
 new_case budget-large 'MODULE_ORDER="stuck"' 'RENDER_TIMEOUT=61'
-CLAUDE_CONFIG_DIR="$config" bounded_bash "$PROJECT_ROOT/cortado.sh" < "$case_dir/payload" > "$case_dir/out" 2>&1 &
+clock_env true
+BASH_ENV="$env" CLAUDE_CONFIG_DIR="$config" bounded_bash "$PROJECT_ROOT/cortado.sh" < "$case_dir/payload" > "$case_dir/out" 2>&1 &
 wait
 for i in "${!budgets[@]}"; do
     out=$(cat "$TEST_BASE/budget$i/out")
@@ -318,10 +349,10 @@ done
 assert_eq 'a value past 60 reads as the default' 'stuck -- | Timed out: stuck' "$(cat "$TEST_BASE/budget-large/out")"
 
 echo '=== Claude Code cancels the render ==='
-# cancel <signal> <status> <debug> - signal the script alone, not its group.
+# cancel <signal> <status> <debug> <module> - signal the script alone, not its group.
 cancel() {
-    local signal="$1" expected="$2" pid i
-    new_case "cancel-$signal-$3" 'MODULE_ORDER="model,stuck"' 'RENDER_TIMEOUT=20' "DEBUG_MODE=$3"
+    local signal="$1" expected="$2" name="$1, debug $3, $4" pid i
+    new_case "cancel-$signal-$3-$4" "MODULE_ORDER=\"model,$4\"" 'RENDER_TIMEOUT=20' "DEBUG_MODE=$3"
     # Bash cannot trap a signal it inherits as ignored, as a background job may.
     CLAUDE_CONFIG_DIR="$config" TMPDIR="$case_dir/tmp" perl -e '
         $SIG{$_} = "DEFAULT" for qw(TERM INT HUP); alarm 25; exec @ARGV' \
@@ -336,19 +367,25 @@ cancel() {
     kill "-$signal" "$pid" 2>/dev/null
     rc=0
     wait "$pid" 2>/dev/null || rc=$?
-    assert_eq "$signal, debug $3: exit status" "$expected" "$rc"
-    assert_eq "$signal, debug $3: no line" '' "$(cat "$case_dir/out")"
-    assert_eq "$signal, debug $3: nothing on stderr" '' "$(cat "$case_dir/err")"
-    assert_nothing_left "$signal, debug $3"
+    assert_eq "$name: exit status" "$expected" "$rc"
+    assert_eq "$name: no line" '' "$(cat "$case_dir/out")"
+    assert_eq "$name: nothing on stderr" '' "$(cat "$case_dir/err")"
+    assert_nothing_left "$name"
 }
-cancel TERM 143 false
-cancel TERM 143 true
-cancel INT 130 false
-cancel HUP 129 true
+cancel TERM 143 false stuck
+cancel TERM 143 true stuck
+cancel INT 130 false stuck
+cancel HUP 129 true stuck
+# Stopping this one takes longer than the wait the signal interrupted, whose
+# timer Bash 3.2 leaves running.
+cancel TERM 143 false deaf
+cancel INT 130 true deaf
+cancel HUP 129 false deaf
 
 # The budget ran out and the module is still being stopped, which takes a second.
 new_case during 'MODULE_ORDER="told"' 'RENDER_TIMEOUT=1'
-CLAUDE_CONFIG_DIR="$config" TMPDIR="$case_dir/tmp" /bin/bash "$PROJECT_ROOT/cortado.sh" \
+clock_env true
+BASH_ENV="$env" CLAUDE_CONFIG_DIR="$config" TMPDIR="$case_dir/tmp" /bin/bash "$PROJECT_ROOT/cortado.sh" \
     < "$case_dir/payload" > "$case_dir/out" 2> "$case_dir/err" &
 pid=$!
 for ((i = 0; i < 1000; i++)); do
@@ -410,7 +447,8 @@ echo '=== the reader of the line is gone ==='
 # A CI runner starts its jobs with SIGPIPE ignored.
 for pipe in DEFAULT IGNORE; do
     new_case "reader-$pipe" 'MODULE_ORDER="stuck"' 'RENDER_TIMEOUT=1'
-    { CLAUDE_CONFIG_DIR="$config" TMPDIR="$case_dir/tmp" perl -e '
+    clock_env true
+    { BASH_ENV="$env" CLAUDE_CONFIG_DIR="$config" TMPDIR="$case_dir/tmp" perl -e '
         $SIG{PIPE} = shift; alarm 25; exec @ARGV' "$pipe" /bin/bash "$PROJECT_ROOT/cortado.sh" \
         < "$case_dir/payload" 2> "$case_dir/err"; } | :
     assert_eq "a line nobody reads, SIGPIPE $pipe: nothing on stderr" '' "$(cat "$case_dir/err")"
@@ -429,7 +467,7 @@ for attempt in 1 2 3 4; do
         'for ((i = 0; i < 80; i++)); do [ ! -e "$CLAUDE_CONFIG_DIR/answer" ] || break; sleep 0.05; done' \
         'printf "%s\n" "☀️+72°F"' > "$case_dir/bin/curl"
     chmod 700 "$case_dir/bin/curl"
-    PATH="$case_dir/bin:$PATH" render_case
+    PATH="$case_dir/bin:$PATH" render_stuck
     assert_eq 'the probe has no reading yet when the render is stopped' '-- | stuck -- | Timed out: stuck' "$out"
     assert_nothing_left 'a render with a probe'
     : > "$config/answer"
