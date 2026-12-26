@@ -114,6 +114,8 @@ out=$(COLOR_THEME=vibrant project_config --show)
 assert_eq "project show preserves trusted theme when name was exported at startup" "COLOR_THEME=monochrome" "$(printf '%s\n' "$out" | awk '/^COLOR_THEME=/ {print $1}')"
 
 echo "=== project theme and spacing ==="
+# The line, then what the config's EXIT trap saw in the shell that rendered it.
+render_state() { render; cat "$CLAUDE_CONFIG_DIR/exit-state"; }
 cp "$CLAUDE_CONFIG_DIR/cortado.conf" "$TEST_BASE/trusted.conf"
 cat > "$CLAUDE_CONFIG_DIR/cortado.conf" <<'EOF'
 MODULE_ORDER=model,sandbox
@@ -122,14 +124,14 @@ SEPARATOR=" x "
 USE_ICONS=true
 STATUS_STYLE=dots
 MODEL_ICON=""
-trap 'printf "USE_ICONS=%s STATUS_STYLE=%s MODEL_ICON=<%s> SEPARATOR=<%s>\n" "$USE_ICONS" "$STATUS_STYLE" "${MODEL_ICON-unset}" "$SEPARATOR"' EXIT
+trap 'printf "USE_ICONS=%s STATUS_STYLE=%s MODEL_ICON=<%s> SEPARATOR=<%s>\n" "$USE_ICONS" "$STATUS_STYLE" "${MODEL_ICON-unset}" "$SEPARATOR" > "$CLAUDE_CONFIG_DIR/exit-state"' EXIT
 EOF
 cp "$CLAUDE_CONFIG_DIR/cortado.conf" "$TEST_BASE/theme.conf"
 for theme in default monochrome; do
     cp "$TEST_BASE/theme.conf" "$CLAUDE_CONFIG_DIR/cortado.conf"
     printf 'COLOR_THEME=%s\n' "$theme" >> "$CLAUDE_CONFIG_DIR/cortado.conf"
     rm -f "$PROJECT_FILE"
-    trusted=$(APP_SANDBOX_CONTAINER_ID=fixture USE_ICONS=true STATUS_STYLE=dots MODEL_ICON='' render)
+    trusted=$(APP_SANDBOX_CONTAINER_ID=fixture USE_ICONS=true STATUS_STYLE=dots MODEL_ICON='' render_state)
     case "$theme" in
         default)
             assert_eq "trusted default renders icons and leaves the empty model override alone" \
@@ -143,22 +145,22 @@ for theme in default monochrome; do
             ;;
     esac
     printf 'COLOR_THEME=%s\n' "$project_theme" > "$PROJECT_FILE"
-    out=$(APP_SANDBOX_CONTAINER_ID=fixture USE_ICONS=true STATUS_STYLE=dots MODEL_ICON='' render)
+    out=$(APP_SANDBOX_CONTAINER_ID=fixture USE_ICONS=true STATUS_STYLE=dots MODEL_ICON='' render_state)
     assert_eq "project $project_theme preserves effective protected values from trusted $theme" "$trusted" "$out"
 done
 
 printf '%s\n' 'COLOR_THEME=default' 'unset MODEL_ICON' >> "$CLAUDE_CONFIG_DIR/cortado.conf"
 printf '%s\n' 'COLOR_THEME=vibrant' > "$PROJECT_FILE"
-out=$(APP_SANDBOX_CONTAINER_ID=fixture MODEL_ICON=ENV-ICON render)
+out=$(APP_SANDBOX_CONTAINER_ID=fixture MODEL_ICON=ENV-ICON render_state)
 assert_eq "a project theme cannot fill an inherited icon the trusted config unsets" \
     $'🤖 Test x 🔒\nUSE_ICONS=true STATUS_STYLE=dots MODEL_ICON=<unset> SEPARATOR=< x >' "$out"
-out=$(APP_SANDBOX_CONTAINER_ID=fixture render)
+out=$(APP_SANDBOX_CONTAINER_ID=fixture render_state)
 assert_eq "a project theme can still fill an unprotected empty icon" \
     $'🧠 Test x 🔒\nUSE_ICONS=true STATUS_STYLE=dots MODEL_ICON=<🧠> SEPARATOR=< x >' "$out"
 
 printf '%s\n' 'COLOR_THEME=nerd' 'readonly SEPARATOR BASH_COMMAND' >> "$CLAUDE_CONFIG_DIR/cortado.conf"
 printf '%s\n' 'COLOR_THEME=default' > "$PROJECT_FILE"
-out=$(APP_SANDBOX_CONTAINER_ID=fixture MODEL_ICON=ENV-ICON SEPARATOR=' x ' BASH_COMMAND=fixture render 2>&1)
+out=$(APP_SANDBOX_CONTAINER_ID=fixture MODEL_ICON=ENV-ICON SEPARATOR=' x ' BASH_COMMAND=fixture render_state 2>&1)
 assert_eq "a trusted theme's icon stays and read-only settings stay quiet" \
     $'\xef\x91\xb7 Test x 🔒\nUSE_ICONS=true STATUS_STYLE=dots MODEL_ICON=<\xef\x91\xb7> SEPARATOR=< x >' "$out"
 printf '%s\n' 'COLOR_THEME=default' >> "$CLAUDE_CONFIG_DIR/cortado.conf"
@@ -166,7 +168,7 @@ printf '%s\n' 'COLOR_THEME=default' >> "$CLAUDE_CONFIG_DIR/cortado.conf"
 printf '%s\n' 'DISPLAY_MODE=compact' > "$PROJECT_FILE"
 for layout in smart newline wrap truncate none; do
     printf 'LAYOUT_MODE=%s\n' "$layout" >> "$PROJECT_FILE"
-    out=$(APP_SANDBOX_CONTAINER_ID=fixture SEPARATOR=' x ' render)
+    out=$(APP_SANDBOX_CONTAINER_ID=fixture SEPARATOR=' x ' render_state)
     assert_eq "compact $layout renders without separator padding" "🤖 Testx🔒" \
         "$(printf '%s\n' "$out" | sed -n '1s/ *$//p')"
     assert_eq "compact $layout preserves the inherited padded separator" \

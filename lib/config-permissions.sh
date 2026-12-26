@@ -117,7 +117,8 @@ _check_config_metadata_now() {
     [ "$acl" = false ] || _check_config_acl
 }
 
-_trusted_config_path() (
+# Changes directory, so call it in $( ), whose subshell contains that.
+_trusted_config_path() {
     local path="$1" scope="$2" target links=0
     local LC_ALL=C
 
@@ -155,7 +156,7 @@ _trusted_config_path() (
     fi
     _check_config_metadata "$scope" "$path" "$PWD" || return 1
     printf '%s.' "$path"
-)
+}
 
 # The optional noun names what was refused (default: config).
 config_refusal_message() {

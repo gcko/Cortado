@@ -256,8 +256,10 @@ _json_reply() {
 with_payload_context() {
     local payload_json parser_dir worker_opened=false worker_status=0
     if IFS= read -r -d '' payload_json; then payload_json=; fi
-    if parser_dir=$(mktemp -d "${TMPDIR:-/tmp}/cortado-json.XXXXXX" 2>/dev/null) ||
-        parser_dir=$(mktemp -d "${CLAUDE_CONFIG_DIR:-/tmp}/cortado-json.XXXXXX" 2>/dev/null); then
+    # The process ID in the name lets cortado.sh remove the directory when it
+    # stops the render here. exec saves the fork a redirection would cost.
+    if parser_dir=$(exec mktemp -d "${TMPDIR:-/tmp}/cortado-json.$$.XXXXXX" 2>/dev/null) ||
+        parser_dir=$(exec mktemp -d "${CLAUDE_CONFIG_DIR:-/tmp}/cortado-json.$$.XXXXXX" 2>/dev/null); then
         if mkfifo "$parser_dir/input" 2>/dev/null; then
             # No open here may wait for another process: a reader that ends
             # first would leave this shell waiting forever. Fd 9 opens both

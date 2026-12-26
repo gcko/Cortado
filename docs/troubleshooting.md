@@ -48,6 +48,21 @@ The sections below cover the same problems in more detail.
 - Turn on debug mode with `DEBUG_MODE="true"`. Module errors, such as a missing tool or a bad setting, never print into the statusline. In debug mode they go to `cortado.log` in your Claude config directory, prefixed with the module name. The log rotates at 1 MiB and keeps one previous file, `cortado.log.1`. The log needs `perl`, and holds what a module wrote before it returned: output from a process the module left running is dropped.
 - If the statusline reads `cortado: jq missing`, install `jq`. Cortado needs it to read the data Claude Code sends.
 
+## The line ends in `Timed out`
+
+Cortado gives each statusline 6 seconds. One or two seconds after they run out, it prints the readings it has, `--` for the rest, and the module that took the most time:
+
+```
+📁 app | 📊 ██░░░░░░ 25% 🟢 (110k→⚡) | git -- | model -- | Timed out: git
+```
+
+The attempt is stopped, and nothing it was still working on is kept. A reading that always needs longer than `RENDER_TIMEOUT`, such as `git status` in a very large repository, therefore never appears, however often the statusline updates. To fix that, raise `RENDER_TIMEOUT` in your own `cortado.conf` (up to 60 seconds) or turn that module off. A project config can't change this setting.
+
+- `Stopped: git` in place of `Timed out: git` means the attempt ended early, usually because something killed it.
+- `Timed out: startup` means the time went before the first module ran, for example on a slow config or a busy machine.
+- `cortado: stopped while starting` means the attempt ended before it reached any module.
+- `cortado: timed out while starting` means Cortado got stuck before it reached any module, for example in a user config run as Bash.
+
 ## `Config refused` or `Config partly read`
 
 The statusline shows `Config partly read: run cortado config --show` when Cortado skipped lines it couldn't read as data, or values of the wrong type. Run `cortado config --show` to see each one, or `cortado config --migrate --dry-run` for a list with line numbers. `cortado doctor` also reports which file has skipped lines. [The file format](configuration.md#file-format) explains what Cortado accepts.
