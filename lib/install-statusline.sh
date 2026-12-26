@@ -44,9 +44,11 @@ plan_backup() {
     BACKUP_LINE=$(current_statusline)
     statusline_restore_plan "$SETTINGS_FILE" "$BACKUP_MANIFEST" "$CLAUDE_DIR" "$older_files"
     RESTORE_PLAN="$REPLY"
-    BACKUP_SAVES=false
-    if [ -d "$CORTADO_DIR" ] || [ -f "$CLAUDE_DIR/cortado.sh" ] || [ "$RESTORE_PLAN" = save ]; then
-        BACKUP_SAVES=true
+    BACKUP_SAVES=true
+    if [ ! -d "$CORTADO_DIR" ] && [ ! -f "$CLAUDE_DIR/cortado.sh" ]; then
+        case "$STATUSLINE_SAVED:$STATUSLINE_KIND" in
+            true:*|*:none|*:unreadable) BACKUP_SAVES=false ;;
+        esac
     fi
 }
 
@@ -55,19 +57,14 @@ current_statusline() {
     [ ! -f "$SETTINGS_FILE" ] || jq -c '.statusLine' "$SETTINGS_FILE" 2>/dev/null
 }
 
-# True when the runtime path holds a directory that is not a copy this installer made.
-_older_directory_present() {
-    [ -d "$CORTADO_DIR" ] && ! cortado_is_installed_copy "$CORTADO_DIR"
-}
-
-# True when installing replaces a file or directory the installer did not make
+# True when installing replaces a file or directory that a restore would put back
 # and the restore point does not hold as it is now. One it holds may be what an
 # interrupted install had not got to yet, so it must not become all there is.
 _older_files_unsaved() {
     local path backup
     for path in "$CORTADO_DIR" "$CLAUDE_DIR/cortado.sh"; do
         if [ "$path" = "$CORTADO_DIR" ]; then
-            _older_directory_present || continue
+            statusline_restores_dir "$SETTINGS_FILE" statusLine "$CLAUDE_DIR" "$path" || continue
         elif [ ! -f "$path" ]; then
             continue
         fi
@@ -124,17 +121,14 @@ backup_existing_statusline() {
     if [ -d "$CORTADO_DIR" ]; then
         cp -r "$CORTADO_DIR" "$backup_modular" || return 1
     fi
-    if _older_directory_present; then
+    if statusline_restores_dir "$SETTINGS_FILE" statusLine "$CLAUDE_DIR" "$CORTADO_DIR"; then
         manifest=$(printf '%s\n' "$manifest" | jq --arg path "$backup_modular" --arg orig "$CORTADO_DIR" \
             '.files += [{"original": $orig, "backup": $path, "type": "directory"}]' 2>/dev/null) || return 1
         print_success "Backed up Cortado directory"
     fi
 
     if [ -f "$CLAUDE_DIR/cortado.sh" ]; then
-        local backup_single="$snapshot/cortado.sh"
-        cp "$CLAUDE_DIR/cortado.sh" "$backup_single" || return 1
-        manifest=$(printf '%s\n' "$manifest" | jq --arg path "$backup_single" --arg orig "$CLAUDE_DIR/cortado.sh" \
-            '.files += [{"original": $orig, "backup": $path, "type": "file"}]' 2>/dev/null) || return 1
+        manifest=$(statusline_save_script "$manifest" "$CLAUDE_DIR" "$snapshot") || return 1
         print_success "Backed up single-file cortado.sh"
     fi
 
@@ -173,7 +167,8 @@ restore_from_backup() {
         local type=$(printf '%s\n' "$file_info" | jq -r '.type')
 
         if [ -e "$backup" ]; then
-            if [ "$type" = "directory" ] && cortado_is_installed_copy "$backup"; then
+            if [ "$type" = "directory" ] &&
+                ! statusline_restores_dir "$BACKUP_MANIFEST" settings_statusline "$CLAUDE_DIR" "$backup"; then
                 # Releases up to 2.2.0 saved the copy they replaced.
                 print_info "Did not put back a copy of Cortado. It is in $backup"
             elif [ "$type" = "directory" ]; then
@@ -219,7 +214,7 @@ restore_saved_statusline() {
     elif statusline_settings_restore "$CLAUDE_DIR" "$2" >/dev/null; then
         print_success "Restored statusLine config in settings.json"
         statusline_kind "$BACKUP_MANIFEST" settings_statusline
-        if [ "$REPLY" = mixed ]; then
+        if [ "$REPLY" = mixed ] && ! _statusline_is_own_script; then
             statusline_keep_reason mixed
             print_warning "Check the restored statusLine: $REPLY"
         fi

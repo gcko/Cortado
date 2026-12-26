@@ -1088,10 +1088,26 @@ uninstall_beside_statusline() {
     [ "$kept" = true ] || offer_backup_removal
 }
 
+# Remove the cortado command and the copy it runs. Anything else at those paths
+# is the user's, as after an uninstall that restored it.
+remove_installed_files() {
+    remove_cortado_command
+    if cortado_is_script "$CORTADO_DIR/cortado.sh"; then
+        rm -rf "$CORTADO_DIR" && print_success "Removed Cortado directory"
+    elif [ -d "$CORTADO_DIR" ]; then
+        print_info "Left $CORTADO_DIR as it is: it does not hold Cortado"
+    fi
+    if cortado_is_script "$CLAUDE_DIR/cortado.sh"; then
+        rm "$CLAUDE_DIR/cortado.sh" && print_success "Removed cortado.sh"
+    fi
+}
+
 offer_backup_removal() {
     local remove_backup
     echo ""
-    print_info "What earlier installs replaced is in $BACKUP_DIR"
+    if ls -d "$BACKUP_DIR"/snapshot.* >/dev/null 2>&1; then
+        print_info "What earlier installs replaced, with any older statusLine, is in $BACKUP_DIR"
+    fi
     read -rp "Remove backup files? [y/N]: " remove_backup
     if [ "$remove_backup" = "y" ] || [ "$remove_backup" = "Y" ]; then
         rm -rf "$BACKUP_DIR" && print_success "Removed backup directory"
@@ -1131,9 +1147,7 @@ do_uninstall() {
 
         case $choice in
             1)
-                remove_cortado_command
-                [ -d "$CORTADO_DIR" ] && rm -rf "$CORTADO_DIR" && print_success "Removed Cortado directory"
-                [ -f "$CLAUDE_DIR/cortado.sh" ] && rm "$CLAUDE_DIR/cortado.sh" && print_success "Removed cortado.sh"
+                remove_installed_files
 
                 case "$kind" in
                     other|mixed) uninstall_beside_statusline "$kind" ;;
@@ -1142,9 +1156,7 @@ do_uninstall() {
                 esac
                 ;;
             2)
-                remove_cortado_command
-                [ -d "$CORTADO_DIR" ] && rm -rf "$CORTADO_DIR" && print_success "Removed Cortado directory"
-                [ -f "$CLAUDE_DIR/cortado.sh" ] && rm "$CLAUDE_DIR/cortado.sh" && print_success "Removed cortado.sh"
+                remove_installed_files
 
                 remove_cortado_statusline "$kind" "Removed statusLine from settings.json"
                 ;;
@@ -1154,9 +1166,7 @@ do_uninstall() {
                 ;;
         esac
     else
-        remove_cortado_command
-        [ -d "$CORTADO_DIR" ] && rm -rf "$CORTADO_DIR" && print_success "Removed Cortado directory"
-        [ -f "$CLAUDE_DIR/cortado.sh" ] && rm "$CLAUDE_DIR/cortado.sh" && print_success "Removed cortado.sh"
+        remove_installed_files
 
         remove_cortado_statusline "$kind" "Removed statusLine from settings.json"
         [ ! -d "$BACKUP_DIR" ] || offer_backup_removal
@@ -1389,14 +1399,10 @@ do_install() (
             runtime_committed=true
             pending_backup=""
         fi
-        if [ "$backup_published" = true ] && [ "$runtime_committed" = false ] &&
-            ! statusline_unpublish_backup "$pending_backup" "$BACKUP_DIR"; then
-            print_error "Could not undo the new backup in $BACKUP_DIR. What it replaced is in $pending_backup." >&2
-            pending_backup=""
-        fi
         if [ -n "$runtime_stage" ]; then
             if [ "$runtime_committed" = false ]; then
-                if [ "$runtime_promoted" = true ]; then
+                # A signal can arrive after that rename, before the next line ran.
+                if [ "$runtime_promoted" = true ] && [ ! -e "$runtime_stage/cortado" ]; then
                     if ! mv -- "$CORTADO_DIR" "$runtime_stage/"; then
                         print_error "Could not roll back the new runtime. The previous runtime is in $runtime_stage/previous." >&2
                         return 1
@@ -1409,6 +1415,12 @@ do_install() (
                 fi
             fi
             rm -rf -- "$runtime_stage"
+        fi
+        # Not before the files it lists are back.
+        if [ "$backup_published" = true ] && [ "$runtime_committed" = false ] &&
+            ! statusline_unpublish_backup "$pending_backup" "$BACKUP_DIR"; then
+            print_error "Could not undo the new backup in $BACKUP_DIR. What it replaced is in $pending_backup." >&2
+            pending_backup=""
         fi
         [ -z "$pending_backup" ] || rm -rf -- "$pending_backup"
         [ "$backup_dir_made" = false ] || rmdir -- "$BACKUP_DIR" 2>/dev/null
@@ -1552,11 +1564,11 @@ do_install() (
         print_error "Could not move the previous runtime at $CORTADO_DIR" >&2
         exit 1
     fi
+    runtime_promoted=true
     if ! mv -- "$staged_runtime" "$CLAUDE_DIR/"; then
         print_error "Could not install the staged runtime in $CLAUDE_DIR" >&2
         exit 1
     fi
-    runtime_promoted=true
     print_success "Copied statusline files to $CORTADO_DIR"
 
     # Update settings.json only after successful test and promotion.

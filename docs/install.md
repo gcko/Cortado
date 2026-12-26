@@ -171,12 +171,13 @@ The first install saves the `statusLine` and any older `cortado` files it replac
 
 - Reinstalling over Cortado's own `statusLine` leaves that backup as it is. If there was nothing to save the first time, a reinstall saves nothing to restore.
 - If you have set a different `statusLine` since, reinstalling makes that the one to restore. The older backup stays in the folder as `snapshot.*/earlier-manifest.json`, and the installer prints its path.
-- If your `statusLine` runs Cortado as part of a longer command, the first backup stays the one to restore.
+- If your `statusLine` runs Cortado as part of a longer command, the first backup stays the one to restore. A script of your own that is also named `cortado.sh` is not Cortado.
+- If your `statusLine` runs a script you keep in `cortado/` when you reinstall, uninstalling later puts that directory back with it.
 - Every reinstall replaces the whole `cortado/` directory, its `cortado.conf` included. It first copies that directory to `snapshot.*/cortado/` and your `statusLine` to `snapshot.*/manifest.json`, and the installer prints the path, so files you edited or added there are not lost. Settings in `cortado.conf` directly in your Claude config directory are not touched.
 - If the install fails before it changes `settings.json`, the backup stays as it was. If there was none, none is made.
-- Uninstalling asks before it deletes `.cortado-backup/`, and does not ask while the folder holds an earlier `statusLine` that it did not put back.
+- Uninstalling asks before it deletes `.cortado-backup/`, which can hold older statuslines than the one it put back. If it kept your current `statusLine` and so did not put the saved one back, it keeps the folder without asking.
 
-Version 2.2.0 and older replaced the backup with Cortado's own `statusLine` on every reinstall. Your earlier line can't be recovered from such a backup, so uninstalling removes Cortado and its `statusLine` and tells you why. It still puts back a `cortado.sh` of your own that the backup holds.
+Version 2.2.0 and older replaced the backup with Cortado's own `statusLine`, or your longer command around it, on every reinstall. Your earlier line can't be recovered from such a backup, so uninstalling removes Cortado and its `statusLine` and tells you why. It still puts back a `cortado.sh` of your own that the backup holds.
 
 ## Manual install
 
@@ -221,4 +222,4 @@ Uninstalling replaces or removes `statusLine` only when Cortado is all it runs: 
 
 Any other `statusLine` is left as it is. If yours also mentions Cortado (`timeout 5 .../cortado.sh`, or a pipeline, say), the uninstaller tells you that it may stop working; edit it in `settings.json`. A script of yours that calls Cortado is kept too, but the uninstaller can't see inside it. If an earlier statusline was backed up, the uninstaller prints the path of the file that holds it (`.cortado-backup/manifest.json` in your Claude config directory, under `settings_statusline`) and keeps that backup.
 
-The uninstaller removes `~/.local/bin/cortado` only when it is a link to this install's `cortado.sh`, and leaves `~/.local/bin` and everything else in it.
+The uninstaller deletes `cortado/` and `cortado.sh` in your Claude config directory only when they hold Cortado, so it leaves ones an earlier uninstall put back. It removes `~/.local/bin/cortado` only when it is a link to this install's `cortado.sh`, and leaves `~/.local/bin` and everything else in it.
