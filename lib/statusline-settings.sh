@@ -51,7 +51,7 @@ statusline_settings_target() {
 # real one (owner-only) and replaces it with one rename, so a failure changes
 # nothing. Prints "Created" or "Updated", or why it failed.
 statusline_settings_edit() (
-    local dir="$1" edit="$2" target current="" status=0 result="Created" stage_dir staged_settings
+    local dir="$1" edit="$2" target current="" status=0 result="Created" staged_settings
     shift 2
     statusline_settings_target "$dir" || status=$?
     case "$status" in
@@ -64,11 +64,16 @@ statusline_settings_edit() (
     esac
     [ "$status" -ne 0 ] || current="$target"
 
+    # Not local: when a signal ends this subshell, Bash 3.2 runs the EXIT trap
+    # without the function's variables.
     stage_dir=$(mktemp -d "${target%/*}/.settings.XXXXXX") || {
         printf 'Could not stage settings.json in %s\n' "${target%/*}"
         return 1
     }
     trap 'rm -rf "$stage_dir"' EXIT
+    trap 'exit 129' HUP
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
     umask 077
     staged_settings="$stage_dir/${target##*/}"
     "$edit" "$staged_settings" "$current" "$@" || return 1
@@ -148,15 +153,6 @@ statusline_settings_remove() {
     statusline_settings_edit "$1" _statusline_delete
 }
 
-# statusline_runs_cortado <settings_file>
-# True when the file's statusLine command names a cortado.sh, which setup never
-# saves as the line to restore.
-statusline_runs_cortado() {
-    local pattern="(^|[/'\"[:space:]])cortado[.]sh(['\"[:space:]]|\$)"
-    # shellcheck disable=SC2016 # $pattern is a jq variable.
-    jq -e --arg pattern "$pattern" '.statusLine.command | strings | test($pattern)' "$1" >/dev/null 2>&1
-}
-
 # statusline_kind <JSON file> [key]
 # Set REPLY to what the statusLine under <key> (default: statusLine) is:
 #   none        no file, or no statusLine in it
@@ -168,10 +164,12 @@ statusline_runs_cortado() {
 # in any quoting, or the cortado command, with bash or sh before it at most.
 # Someone wrote anything longer, and uninstall keeps it. The command is only
 # read, never run. The cortado command is known by the link it is, so ask
-# before removing that link.
+# before removing that link. For cortado, _STATUSLINE_WORD is that word without
+# its quotes and backslashes.
 statusline_kind() {
     local kind
     REPLY=none
+    _STATUSLINE_WORD=""
     [ -e "$1" ] || return 0
     # A word has no $( ), ` `, #, or bare = (an assignment). \u0027 is a single quote.
     # shellcheck disable=SC2016 # jq variables, and shell text to match.
@@ -185,7 +183,7 @@ statusline_kind() {
               else ([$command | capture("\\A\\s*(?:(?:/[a-z/]*/)?(?:bash|sh)[ \\t]+)?(?<word>" + word + ")\\s*\\z").word
                         | gsub("[\u0027\"\\\\]"; "")] | first // "") as $only
                 | ($only | split("/") | last) as $name
-                | if $name == "cortado.sh" then "cortado"
+                | if $name == "cortado.sh" then "cortado:" + $only
                   elif $name == "cortado" then "link:" + $only
                   elif $command | test(before + "/)cortado[.]sh(?![\\w.-])|" + before + "bin/)cortado(?![\\w./-])") then "mixed"
                   else "other" end
@@ -193,26 +191,41 @@ statusline_kind() {
         end
     ' "$1" 2>/dev/null) || kind=unreadable
     case "$kind" in
-        link:*) if _statusline_is_cortado_link "${kind#link:}"; then kind=cortado; else kind=other; fi ;;
+        cortado:*|link:*)
+            _STATUSLINE_WORD="${kind#*:}"
+            if [ "${kind%%:*}" = cortado ] || _statusline_is_cortado_link "$_STATUSLINE_WORD"; then
+                kind=cortado
+            else
+                kind=other
+            fi
+            ;;
     esac
     REPLY="${kind:-unreadable}"
+}
+
+# Set REPLY to the path a command word names, as far as this can follow it.
+_statusline_word_path() {
+    local home="${HOME:-}"
+    REPLY="$1"
+    # shellcheck disable=SC2016,SC2088 # Literal text to match.
+    case "$1" in
+        '~/'*) REPLY="$home/${1#??}" ;;
+        '$HOME/'*|'${HOME}/'*) REPLY="$home/${1#*/}" ;;
+        '$CLAUDE_CONFIG_DIR/'*|'${CLAUDE_CONFIG_DIR}/'*) REPLY="${CLAUDE_CONFIG_DIR:-$home/.claude}/${1#*/}" ;;
+        cortado)
+            # Claude Code's PATH may have the directory this one lacks.
+            REPLY=$(command -v cortado 2>/dev/null) || REPLY="$home/.local/bin/cortado"
+            ;;
+    esac
 }
 
 # True when a command word names a link to a cortado.sh, as the installer and
 # Homebrew make for the cortado command, and not another program of that name.
 # A word this cannot follow is not one.
 _statusline_is_cortado_link() {
-    local word="$1" home="${HOME:-}"
-    # shellcheck disable=SC2016,SC2088 # Literal text to match.
-    case "$word" in
-        '~/'*) word="$home/${word#??}" ;;
-        '$HOME/'*) word="$home/${word#*/}" ;;
-        '${HOME}/'*) word="$home/${word#*/}" ;;
-        cortado)
-            # Claude Code's PATH may have the directory this one lacks.
-            word=$(command -v cortado 2>/dev/null) || word="$home/.local/bin/cortado"
-            ;;
-    esac
+    local word
+    _statusline_word_path "$1"
+    word="$REPLY"
     case "$word" in
         /*) ;;
         *) return 1 ;;
@@ -222,6 +235,51 @@ _statusline_is_cortado_link() {
         */cortado.sh) return 0 ;;
     esac
     return 1
+}
+
+# statusline_runs_copy <JSON file> <key> <cortado.sh>...
+# True when the statusLine under <key> is Cortado and nothing else, and runs one
+# of these files, whether or not they still exist.
+statusline_runs_copy() {
+    local file="$1" key="$2" word target="" copy
+    shift 2
+    statusline_kind "$file" "$key"
+    [ "$REPLY" = cortado ] || return 1
+    _statusline_word_path "$_STATUSLINE_WORD"
+    word="$REPLY"
+    [ ! -L "$word" ] || target=$(readlink "$word")
+    word=$(_statusline_plain_path "$word")
+    target=$(_statusline_plain_path "$target")
+    for copy in "$@"; do
+        [ ! "$REPLY" -ef "$copy" ] || return 0
+        copy=$(_statusline_plain_path "$copy")
+        if [ "$word" = "$copy" ] || [ "$target" = "$copy" ]; then return 0; fi
+    done
+    return 1
+}
+
+# Print a path as statusline_kind reads one, without quotes and backslashes, and
+# with single slashes, so that two spellings of it compare equal.
+_statusline_plain_path() {
+    printf '%s' "$1" | tr -d "\\\\'\"" | tr -s /
+}
+
+# statusline_runs_installed_copy <JSON file> <key> <config dir>
+# True when that statusLine runs the copy the installer puts in <config dir>, in
+# any form an installer or the docs have written it: quoted or not, with ~, or
+# with the directory's own or its physical path.
+statusline_runs_installed_copy() {
+    local dir
+    dir=$(CDPATH='' cd -P -- "$3" 2>/dev/null && pwd) || dir="$3"
+    statusline_runs_copy "$1" "$2" "$3/cortado/cortado.sh" "$dir/cortado/cortado.sh"
+}
+
+# cortado_is_installed_copy <dir>
+# True when <dir> is a copy the installer made, or a backup of one. A clone, a
+# copied release, a link or someone's own script is not: it was made by hand.
+cortado_is_installed_copy() {
+    [ ! -L "$1" ] && [ -f "$1/cortado.sh" ] && [ -f "$1/modules/utils.sh" ] &&
+        [ ! -e "$1/.git" ] && [ ! -e "$1/README.md" ]
 }
 
 # statusline_keep_reason <kind>: set REPLY to why uninstall leaves a statusLine.
@@ -235,18 +293,132 @@ statusline_keep_reason() {
 
 # statusline_saved_note <manifest> <settings_file>
 # Set REPLY to where the statusLine from before Cortado is kept, for a message
-# that says it was not put back. Fails when the backup holds none (a reinstall
-# saves Cortado's own line, which is not an earlier one), or when that line is
-# already the current one, as after an uninstall that restored it.
+# that says it was not put back. Fails when the backup holds none (Cortado's own
+# line, which an older release saved on a reinstall, is not an earlier one), or
+# when that line is already the current one, as after an uninstall that restored it.
 statusline_saved_note() {
     if jq -es '.[0].settings_statusline != null and .[0].settings_statusline == .[1].statusLine' \
         "$1" "$2" >/dev/null 2>&1; then return 1; fi
+    if statusline_backup_overwritten "$1" "${2%/*}"; then return 1; fi
     statusline_kind "$1" settings_statusline
     case "$REPLY" in
-        other|mixed) REPLY="Your earlier statusLine was not put back. It is saved as settings_statusline in $1" ;;
+        other|mixed|cortado) REPLY="Your earlier statusLine was not put back. It is saved as settings_statusline in $1" ;;
         unreadable) REPLY="Could not read the backup in $1" ;;
         *) return 1 ;;
     esac
+}
+
+# statusline_backup_readable <manifest>: true when it is one backup manifest.
+statusline_backup_readable() {
+    [ -f "$1" ] && jq -es 'length == 1 and (.[0] | type == "object" and has("settings_statusline")
+        and (.files | type == "array"))' "$1" >/dev/null 2>&1
+}
+
+# statusline_backup_overwritten <manifest> <config dir>
+# True when the backup holds nothing but Cortado itself. Releases up to 2.2.0
+# saved the copy being replaced on every reinstall, over the statusline from
+# before Cortado. A copy made by hand, saved with its line, is an earlier one.
+statusline_backup_overwritten() {
+    local copy
+    statusline_backup_readable "$1" || return 1
+    copy=$(jq -r '[.files[] | select(.type == "directory") | .backup | strings] | first // empty' "$1" 2>/dev/null)
+    if statusline_runs_installed_copy "$1" settings_statusline "$2"; then
+        [ ! -e "$copy" ] || cortado_is_installed_copy "$copy"
+        return
+    fi
+    jq -e '.settings_statusline == null and (.files | length == 1)' "$1" >/dev/null 2>&1 &&
+        [ -n "$copy" ] && cortado_is_installed_copy "$copy"
+}
+
+# statusline_overwritten_note <manifest>: set REPLY to what uninstall says then.
+# Nothing in the backup shows whether there was an earlier statusline at all.
+statusline_overwritten_note() {
+    REPLY="No earlier statusline can be restored: the backup in ${1%/*} holds only Cortado's own. If you had another one before Cortado, reinstalling an earlier version overwrote it."
+}
+
+# statusline_restore_plan <settings_file> <manifest> <config dir> <older files>
+# Decide what happens to the restore point (<manifest>) when Cortado takes over
+# the statusLine. <older files> is true when files that are not a copy the
+# installer made are replaced too. Set REPLY:
+#   save  what is there now is the statusline to restore, in place of any other
+#   keep  the restore point stays: what is there now is Cortado, or nothing
+#   none  there is no restore point, and nothing from before Cortado to save
+# When the line being replaced is lost otherwise, STATUSLINE_RECORD is true and
+# the caller leaves a copy of it in the backup folder.
+statusline_restore_plan() {
+    local settings="$1" manifest="$2" dir="$3" older_files="$4" kind own=false same=false plan
+    STATUSLINE_RECORD=false
+    # Reading a FIFO would wait forever. The write refuses such a file.
+    if [ -e "$settings" ] && [ ! -f "$settings" ]; then settings=/dev/null; fi
+    if statusline_runs_installed_copy "$settings" statusLine "$dir" &&
+        { [ ! -e "$dir/cortado" ] || cortado_is_installed_copy "$dir/cortado"; }; then
+        own=true
+    fi
+    statusline_kind "$settings"
+    kind="$REPLY"
+    # A line this could not classify, in a file it can read, is someone's own.
+    if [ "$kind" = unreadable ] && jq -e '.statusLine != null' "$settings" >/dev/null 2>&1; then
+        kind=other
+    fi
+    if statusline_backup_readable "$manifest"; then
+        if [ -f "$settings" ] && jq -es '.[0].settings_statusline == .[1].statusLine' \
+            "$manifest" "$settings" >/dev/null 2>&1; then
+            same=true
+        fi
+        plan=keep
+        if [ "$same" = false ]; then
+            [ "$kind" != other ] || plan=save
+        # The saved line is back, as after an uninstall, and so are its files.
+        elif [ "$older_files" = true ] && [ "$own" = false ] && [ "$kind" != none ]; then
+            plan=save
+        fi
+    elif [ "$own" = true ] || { [ "$kind" = none ] && [ "$older_files" = false ]; } || [ "$kind" = unreadable ]; then
+        plan=none
+    else
+        plan=save
+    fi
+    if [ "$plan" != save ] && [ "$same" = false ]; then
+        case "$kind" in
+            none|unreadable) ;;
+            *)
+                # The line the installer writes has a type and a command.
+                if [ "$own" = false ] ||
+                    jq -e '.statusLine | del(.type, .command) | length > 0' "$settings" >/dev/null 2>&1; then
+                    STATUSLINE_RECORD=true
+                fi
+                ;;
+        esac
+    fi
+    REPLY="$plan"
+}
+
+# statusline_publish_backup <snapshot> <backup dir>
+# Make <snapshot>/manifest.json the restore point, with one rename. The one it
+# replaces stays readable as <snapshot>/earlier-manifest.json, and, until the
+# caller settles, as it was (a link stays a link) for statusline_unpublish_backup.
+statusline_publish_backup() (
+    current="$2/manifest.json"
+    umask 077
+    if [ -e "$current" ] || [ -L "$current" ]; then
+        if [ -d "$current" ] || { [ -e "$current" ] && [ ! -f "$current" ]; }; then return 1; fi
+        mkdir "$1/replaced" && cp -pRP -- "$current" "$1/replaced/manifest.json" || return 1
+        if [ -e "$current" ]; then
+            cat -- "$current" > "$1/earlier-manifest.json" || return 1
+        fi
+    fi
+    mv -f -- "$1/manifest.json" "$2/"
+)
+
+# Undo statusline_publish_backup, unless it had not got as far as the rename.
+statusline_unpublish_backup() {
+    [ ! -e "$1/manifest.json" ] || return 0
+    [ -e "$1/replaced/manifest.json" ] || [ -L "$1/replaced/manifest.json" ] || return 0
+    mv -f -- "$1/replaced/manifest.json" "$2/"
+}
+
+# Keep what statusline_publish_backup published.
+statusline_settle_backup() {
+    rm -rf -- "$1/replaced"
 }
 
 # statusline_backup_manifest <settings_file> <timestamp>
@@ -258,7 +430,7 @@ statusline_backup_manifest() {
     # Keep JSON backslashes literal even when Bash enables xpg_echo.
     manifest="{\"timestamp\": \"$2\", \"files\": [], \"settings_statusline\": null}"
     if [ -f "$settings" ]; then
-        statusline_config=$(jq '.statusLine // null' "$settings" 2>/dev/null)
+        statusline_config=$(jq '.statusLine' "$settings" 2>/dev/null)
         if [ "$statusline_config" != "null" ] && [ -n "$statusline_config" ]; then
             # shellcheck disable=SC2016 # $config is a jq variable.
             manifest=$(printf '%s\n' "$manifest" | jq --argjson config "$statusline_config" \
@@ -356,7 +528,7 @@ _cortado_self_path() {
 
 # `cortado setup`: point Claude Code's statusLine at this copy.
 cortado_setup_main() {
-    local self stable command dir settings backup_dir snapshot manifest status=0 message
+    local self stable command dir settings backup_dir snapshot="" manifest status=0 message plan published=false
     if [ "$#" -gt 0 ]; then
         printf 'Usage: cortado setup\n' >&2
         return 2
@@ -403,34 +575,53 @@ cortado_setup_main() {
             ;;
     esac
 
-    # Keep the statusLine this replaces, as the installer does, unless a
-    # restore point already exists (the first one is the line from before
-    # Cortado) or the line runs a cortado.sh, which is never the one to restore.
+    # Keep the statusLine this replaces, as the installer does. A line that runs
+    # Cortado is never the one to restore; one of the user's own is kept beside it.
     backup_dir="$dir/.cortado-backup"
-    if [ ! -e "$backup_dir/manifest.json" ] && [ ! -L "$backup_dir/manifest.json" ] &&
-        ! statusline_runs_cortado "$settings"; then
+    statusline_restore_plan "$settings" "$backup_dir/manifest.json" "$dir" false
+    plan="$REPLY"
+    statusline_kind "$settings"
+    case "$plan:$REPLY" in
+        save:cortado) plan=none ;;
+        save:mixed) plan=none; STATUSLINE_RECORD=true ;;
+    esac
+    if [ "$plan" = save ] || [ "$STATUSLINE_RECORD" = true ]; then
         status=0
         manifest=$(statusline_backup_manifest "$settings" "$(date +%Y%m%d_%H%M%S)") || status=$?
-        if [ "$status" -eq 0 ]; then
-            if ! (umask 077; mkdir -p -- "$backup_dir") 2>/dev/null ||
-                ! snapshot=$(umask 077; mktemp -d "$backup_dir/snapshot.XXXXXX" 2>/dev/null) ||
-                ! (umask 077; printf '%s\n' "$manifest" > "$snapshot/manifest.json") ||
-                ! mv -f -- "$snapshot/manifest.json" "$backup_dir/"; then
-                [ -z "${snapshot:-}" ] || rm -rf -- "$snapshot"
-                printf 'cortado setup: could not back up the current statusLine in %s. Nothing was changed.\n' "$backup_dir" >&2
-                return 1
-            fi
-            rmdir -- "$snapshot" 2>/dev/null
-            printf 'Backed up the previous statusLine. cortado uninstall restores it.\n'
-        elif [ "$status" -ne 1 ]; then
+        if [ "$status" -ne 0 ]; then
             printf 'cortado setup: could not back up the current statusLine. Nothing was changed.\n' >&2
             return 1
         fi
+        if ! (umask 077; mkdir -p -- "$backup_dir") 2>/dev/null ||
+            ! snapshot=$(umask 077; mktemp -d "$backup_dir/snapshot.XXXXXX" 2>/dev/null) ||
+            ! (umask 077; printf '%s\n' "$manifest" > "$snapshot/manifest.json") ||
+            ! { [ "$plan" != save ] || statusline_publish_backup "$snapshot" "$backup_dir" 2>/dev/null; }; then
+            [ -z "$snapshot" ] || rm -rf -- "$snapshot"
+            printf 'cortado setup: could not back up the current statusLine in %s. Nothing was changed.\n' "$backup_dir" >&2
+            return 1
+        fi
+        [ "$plan" != save ] || published=true
     fi
 
     if ! message=$(statusline_settings_write "$dir" "$command"); then
         printf 'cortado setup: %s\n' "$message" >&2
+        if [ "$published" = true ] && ! statusline_unpublish_backup "$snapshot" "$backup_dir"; then
+            printf 'cortado setup: could not put back the earlier backup. It is in %s.\n' "$snapshot" >&2
+        elif [ -n "$snapshot" ]; then
+            rm -rf -- "$snapshot"
+        fi
         return 1
+    fi
+    if [ "$published" = true ]; then
+        printf 'Backed up the previous statusLine. cortado uninstall restores it.\n'
+        statusline_settle_backup "$snapshot"
+        if [ -e "$snapshot/earlier-manifest.json" ]; then
+            printf 'The backup it replaces is kept in %s\n' "$snapshot/earlier-manifest.json"
+        else
+            rmdir -- "$snapshot" 2>/dev/null
+        fi
+    elif [ -n "$snapshot" ]; then
+        printf 'Saved a copy of the statusLine this replaces in %s\n' "$snapshot/manifest.json"
     fi
     printf '%s %s\n' "$message" "$settings"
     printf 'Claude Code now runs %s. Restart Claude Code to see it.\n' "$stable"
@@ -450,7 +641,7 @@ _cortado_env_config_dir() {
 # Put back the statusLine saved before Cortado, or remove Cortado's own, and
 # leave a statusLine that is anything more as it is.
 _cortado_homebrew_uninstall() {
-    local dir settings manifest kind saved="null" message
+    local dir settings manifest kind saved="null" note="" message self="" stable=""
     if ! command -v jq >/dev/null 2>&1; then
         printf 'cortado uninstall: jq is required. Nothing was changed.\n' >&2
         return 1
@@ -474,6 +665,20 @@ _cortado_homebrew_uninstall() {
             saved=$(jq -c '.settings_statusline | objects' "$manifest" 2>/dev/null)
             [ -n "$saved" ] || saved="null"
         fi
+        # Nor is this copy an earlier statusline, when its line was saved.
+        if _cortado_self_path; then
+            self="$REPLY"
+            cortado_stable_script_path "$self"
+            stable="$REPLY"
+        fi
+        if statusline_backup_overwritten "$manifest" "$dir"; then
+            statusline_overwritten_note "$manifest"
+            note="$REPLY"
+            saved="null"
+        elif [ -n "$self" ] && [ -f "$manifest" ] &&
+            statusline_runs_copy "$manifest" settings_statusline "$self" "$stable"; then
+            saved="null"
+        fi
         if [ "$saved" != null ]; then
             if ! message=$(statusline_settings_restore "$dir" "$saved"); then
                 printf 'cortado uninstall: %s\n' "$message" >&2
@@ -486,6 +691,7 @@ _cortado_homebrew_uninstall() {
                 return 1
             fi
             printf 'Removed Cortado'"'"'s statusLine from %s.\n' "$settings"
+            [ -z "$note" ] || printf '%s\n' "$note"
         fi
     fi
     printf 'This copy of Cortado is managed by Homebrew. To remove it: brew uninstall cortado\n'

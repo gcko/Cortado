@@ -35,6 +35,63 @@ detect_existing_statusline() {
     fi
 }
 
+# plan_backup: decide what this install does with the restore point. Set
+# RESTORE_PLAN and STATUSLINE_RECORD (statusline_restore_plan), BACKUP_SAVES to
+# true when a snapshot is needed, and BACKUP_LINE to the statusLine this saw.
+plan_backup() {
+    local older_files=false
+    if _older_directory_present || [ -f "$CLAUDE_DIR/cortado.sh" ]; then
+        older_files=true
+    fi
+    BACKUP_LINE=$(current_statusline)
+    statusline_restore_plan "$SETTINGS_FILE" "$BACKUP_MANIFEST" "$CLAUDE_DIR" "$older_files"
+    RESTORE_PLAN="$REPLY"
+    BACKUP_SAVES=false
+    if [ "$RESTORE_PLAN" = save ] || [ "$STATUSLINE_RECORD" = true ] || [ "$older_files" = true ]; then
+        BACKUP_SAVES=true
+    fi
+}
+
+# Print the statusLine in settings.json as JSON; nothing when it cannot be read.
+current_statusline() {
+    [ ! -f "$SETTINGS_FILE" ] || jq -c '.statusLine' "$SETTINGS_FILE" 2>/dev/null
+}
+
+# True when the runtime path holds a directory that is not a copy this installer made.
+_older_directory_present() {
+    [ -d "$CORTADO_DIR" ] && ! cortado_is_installed_copy "$CORTADO_DIR"
+}
+
+# True when the restore point holds something a restore would put back.
+backup_restores_something() {
+    statusline_backup_readable "$BACKUP_MANIFEST" &&
+        ! statusline_backup_overwritten "$BACKUP_MANIFEST" "$CLAUDE_DIR" &&
+        jq -e '.settings_statusline != null or (.files | length > 0)' "$BACKUP_MANIFEST" >/dev/null 2>&1
+}
+
+# Say, before anything is asked, what installing does to the statusline there is.
+explain_backup_plan() {
+    if [ "$RESTORE_PLAN" = save ]; then
+        echo -e "${YELLOW}${BOLD}WARNING:${NC} Installing will overwrite your existing statusline."
+        echo -e "Your current statusline will be ${GREEN}backed up${NC} and can be ${GREEN}restored${NC}."
+        return
+    fi
+    echo -e "${YELLOW}${BOLD}WARNING:${NC} Installing will replace what is there now."
+    if backup_restores_something; then
+        echo -e "The statusline backed up earlier is kept and can still be ${GREEN}restored${NC}."
+    elif [ -e "$BACKUP_MANIFEST" ] && ! statusline_backup_readable "$BACKUP_MANIFEST"; then
+        printf 'The backup in %s could not be read. It is left as it is.\n' "$BACKUP_MANIFEST"
+    else
+        echo "There is no earlier statusline to restore."
+    fi
+    if [ "$BACKUP_SAVES" = true ]; then
+        printf 'A copy of what is there now will be kept in %s.\n' "$BACKUP_DIR"
+    fi
+}
+
+# backup_existing_statusline <snapshot>: copy the statusLine and the files that
+# installing replaces into <snapshot>, listed in its manifest.json. A copy of
+# Cortado the installer made is not one of them, so a restore never brings it back.
 backup_existing_statusline() {
     local snapshot="$1"
     print_info "Backing up existing statusline configuration..."
@@ -47,7 +104,7 @@ backup_existing_statusline() {
         *) return 1 ;;
     esac
 
-    if [ -d "$CORTADO_DIR" ]; then
+    if _older_directory_present; then
         local backup_modular="$snapshot/cortado"
         cp -r "$CORTADO_DIR" "$backup_modular" || return 1
         manifest=$(printf '%s\n' "$manifest" | jq --arg path "$backup_modular" --arg orig "$CORTADO_DIR" \
@@ -64,6 +121,25 @@ backup_existing_statusline() {
     fi
 
     printf '%s\n' "$manifest" > "$snapshot/manifest.json"
+}
+
+# keep_replaced_files <staged runtime> <dir>: the files in the installed copy
+# that no release ships, such as a cortado.conf edited there, are gone after the
+# swap. Copy each that the new runtime does not hold as it is into a new <dir>.
+# Returns 0 when one was copied, 1 when there was none and 2 when it failed.
+keep_replaced_files() {
+    local entry copied=1
+    cortado_is_installed_copy "$CORTADO_DIR" || return 1
+    for entry in "$CORTADO_DIR"/* "$CORTADO_DIR"/.[!.]* "$CORTADO_DIR"/..?*; do
+        [ -e "$entry" ] || [ -L "$entry" ] || continue
+        case "${entry##*/}" in
+            cortado.sh|install.sh|VERSION|modules|lib) continue ;;
+        esac
+        ! diff -r -- "$entry" "$1/${entry##*/}" >/dev/null 2>&1 || continue
+        (umask 077; mkdir -p -- "$2") && cp -pR -- "$entry" "$2/" || return 2
+        copied=0
+    done
+    return "$copied"
 }
 
 # restore_from_backup <kind>: put back the files and the statusLine the backup
@@ -96,7 +172,10 @@ restore_from_backup() {
         local type=$(printf '%s\n' "$file_info" | jq -r '.type')
 
         if [ -e "$backup" ]; then
-            if [ "$type" = "directory" ]; then
+            if [ "$type" = "directory" ] && cortado_is_installed_copy "$backup"; then
+                # Releases up to 2.2.0 saved the copy they replaced.
+                print_info "Did not put back a copy of Cortado. It is in $backup"
+            elif [ "$type" = "directory" ]; then
                 rm -rf "$original" 2>/dev/null
                 cp -r "$backup" "$original" && print_success "Restored: $original"
             else
@@ -134,6 +213,11 @@ restore_saved_statusline() {
         print_warning "Could not restore statusLine config: there is no settings.json"
     elif statusline_settings_restore "$CLAUDE_DIR" "$2" >/dev/null; then
         print_success "Restored statusLine config in settings.json"
+        statusline_kind "$BACKUP_MANIFEST" settings_statusline
+        if [ "$REPLY" = mixed ]; then
+            statusline_keep_reason mixed
+            print_warning "Check the restored statusLine: $REPLY"
+        fi
         return 0
     else
         print_warning "Could not restore statusLine config"

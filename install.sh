@@ -1051,11 +1051,16 @@ validate_config() {
 # =============================================================================
 # UNINSTALL
 # =============================================================================
-# show_uninstall_options <kind>: the choices when there is a backup, saying
-# what each does to a current statusLine of that kind.
+# show_uninstall_options <kind> <overwritten>: the choices when there is a
+# backup, saying what each does to a current statusLine of that kind.
+# <overwritten> is true when the backup holds nothing to restore.
 show_uninstall_options() {
     local restore="Restore previous statusline from backup"
     local remove="Just remove current statusline (no restore)"
+    if [ "$2" = true ]; then
+        restore="Remove Cortado and its statusline"
+        remove="Remove Cortado and its statusline, and keep the backup folder"
+    fi
     case "$1" in
         other|mixed)
             statusline_keep_reason "$1"
@@ -1086,10 +1091,25 @@ uninstall_beside_statusline() {
 offer_backup_removal() {
     local remove_backup
     echo ""
+    name_kept_backups
     read -rp "Remove backup files? [y/N]: " remove_backup
     if [ "$remove_backup" = "y" ] || [ "$remove_backup" = "Y" ]; then
         rm -rf "$BACKUP_DIR" && print_success "Removed backup directory"
     fi
+}
+
+# Say that the backup folder holds more than the restore point: what later
+# installs replaced.
+name_kept_backups() {
+    local entry
+    for entry in "$BACKUP_DIR"/snapshot.*/*; do
+        case "$entry" in
+            */earlier-manifest.json|*/manifest.json|*/replaced-files)
+                print_info "Statuslines and files that installs replaced are in $BACKUP_DIR"
+                return
+                ;;
+        esac
+    done
 }
 
 do_uninstall() {
@@ -1099,14 +1119,22 @@ do_uninstall() {
 
     # What happens to the current statusLine is decided here, once, before the
     # cortado command it may name is removed.
-    local kind
+    local kind overwritten=false
     statusline_kind "$SETTINGS_FILE"
     kind="$REPLY"
+    if statusline_backup_overwritten "$BACKUP_MANIFEST" "$CLAUDE_DIR"; then
+        overwritten=true
+    fi
 
     if [ -f "$BACKUP_MANIFEST" ]; then
-        echo -e "${YELLOW}A backup of your previous statusline was found.${NC}"
+        if [ "$overwritten" = true ]; then
+            statusline_overwritten_note "$BACKUP_MANIFEST"
+            print_warning "$REPLY"
+        else
+            echo -e "${YELLOW}A backup of your previous statusline was found.${NC}"
+        fi
         echo ""
-        show_uninstall_options "$kind"
+        show_uninstall_options "$kind" "$overwritten"
         read -rp "Choose an option [1-3]: " choice
         # The line may have changed during the wait. That can only turn the
         # decision into keeping it: a line the menu said stays, stays.
@@ -1121,8 +1149,13 @@ do_uninstall() {
                 [ -d "$CORTADO_DIR" ] && rm -rf "$CORTADO_DIR" && print_success "Removed Cortado directory"
                 [ -f "$CLAUDE_DIR/cortado.sh" ] && rm "$CLAUDE_DIR/cortado.sh" && print_success "Removed cortado.sh"
 
-                case "$kind" in
-                    other|mixed) uninstall_beside_statusline "$kind" ;;
+                case "$kind:$overwritten" in
+                    other:*|mixed:*) uninstall_beside_statusline "$kind" ;;
+                    *:true)
+                        remove_cortado_statusline "$kind" "Removed statusLine from settings.json"
+                        print_info "Files that earlier installs replaced are in $BACKUP_DIR"
+                        offer_backup_removal
+                        ;;
                     # A backup that still holds a statusLine not put back is kept.
                     *) if restore_from_backup "$kind"; then offer_backup_removal; fi ;;
                 esac
@@ -1145,6 +1178,7 @@ do_uninstall() {
         [ -f "$CLAUDE_DIR/cortado.sh" ] && rm "$CLAUDE_DIR/cortado.sh" && print_success "Removed cortado.sh"
 
         remove_cortado_statusline "$kind" "Removed statusLine from settings.json"
+        name_kept_backups
     fi
 
     echo ""
@@ -1283,8 +1317,8 @@ do_install() (
         [ -n "$existing_files" ] && printf '  Existing files: %b%s%b\n' "$YELLOW" "$existing_files" "$NC"
 
         echo ""
-        echo -e "${YELLOW}${BOLD}WARNING:${NC} Installing will overwrite your existing statusline."
-        echo -e "Your current statusline will be ${GREEN}backed up${NC} and can be ${GREEN}restored${NC}."
+        plan_backup
+        explain_backup_plan
         echo ""
 
         if [ "$mode" = "interactive" ]; then
@@ -1365,9 +1399,20 @@ do_install() (
     fi
 
     local pending_backup="" runtime_stage="" runtime_promoted=false runtime_committed=false install_lock=""
+    local backup_published=false settings_pending=false backup_dir_made=false snapshot="" quoted_path=""
     # Older ShellCheck (CI's Ubuntu) reports the trap-only body as unreachable (SC2317).
     # shellcheck disable=SC2317,SC2329 # Called by the EXIT trap in this subshell.
     cleanup_install() {
+        # A signal can arrive after settings.json was written, before the next line ran.
+        if [ "$settings_pending" = true ] && statusline_settings_check "$CLAUDE_DIR" "$quoted_path"; then
+            runtime_committed=true
+            pending_backup=""
+        fi
+        if [ "$backup_published" = true ] && [ "$runtime_committed" = false ] &&
+            ! statusline_unpublish_backup "$pending_backup" "$BACKUP_DIR"; then
+            print_error "Could not put back the earlier backup manifest. It is in $pending_backup." >&2
+            pending_backup=""
+        fi
         if [ -n "$runtime_stage" ]; then
             if [ "$runtime_committed" = false ]; then
                 if [ "$runtime_promoted" = true ]; then
@@ -1385,32 +1430,43 @@ do_install() (
             rm -rf -- "$runtime_stage"
         fi
         [ -z "$pending_backup" ] || rm -rf -- "$pending_backup"
+        [ "$backup_dir_made" = false ] || rmdir -- "$BACKUP_DIR" 2>/dev/null
     }
-    # Roll back first, then release the update lock taken for the swap.
-    trap 'cleanup_install; _update_unlock "$install_lock"' EXIT
+    # Start a folder for what this install replaces: pending_backup.
+    stage_backup() {
+        local made=false
+        [ -e "$BACKUP_DIR" ] || made=true
+        if ! mkdir -p "$BACKUP_DIR" || ! snapshot=$(mktemp -d "$BACKUP_DIR/snapshot.XXXXXX"); then
+            print_error "Could not stage a statusline backup in $BACKUP_DIR" >&2
+            return 1
+        fi
+        backup_dir_made="$made"
+        pending_backup="$snapshot"
+    }
+    # Roll back first, then release the update lock taken for the swap. A second
+    # signal must not stop that halfway.
+    trap 'trap "" HUP INT TERM; cleanup_install; _update_unlock "$install_lock"' EXIT
     trap 'exit 129' HUP
     trap 'exit 130' INT
     trap 'exit 143' TERM
 
-    if [ "$first_line" = "detected" ]; then
-        local snapshot
-        if ! mkdir -p "$BACKUP_DIR" || ! snapshot=$(mktemp -d "$BACKUP_DIR/snapshot.XXXXXX"); then
-            print_error "Could not stage a statusline backup in $BACKUP_DIR" >&2
-            exit 1
-        fi
-        pending_backup="$snapshot"
+    # What is there may have changed while the installer waited for answers.
+    plan_backup
+    if [ "$BACKUP_SAVES" = true ]; then
+        stage_backup || exit 1
         if ! backup_existing_statusline "$pending_backup"; then
             print_error "Could not prepare a statusline backup in $BACKUP_DIR" >&2
             exit 1
         fi
-        # Publish the first restore point before replacing any runtime files.
-        # During a reinstall, keep the existing restore point until settings commit.
-        if [ ! -f "$BACKUP_MANIFEST" ]; then
+        # Publish the first restore point before replacing any runtime files. One
+        # that replaces another waits until just before settings.json is written.
+        if [ "$RESTORE_PLAN" = save ] && [ ! -e "$BACKUP_MANIFEST" ] && [ ! -L "$BACKUP_MANIFEST" ]; then
             if ! mv -f "$pending_backup/manifest.json" "$BACKUP_DIR/"; then
                 print_error "Could not save backup manifest in $BACKUP_DIR" >&2
                 exit 1
             fi
             pending_backup=""
+            RESTORE_PLAN=saved
         fi
     fi
 
@@ -1463,7 +1519,7 @@ do_install() (
     echo ""
     print_info "Testing statusline before applying..."
 
-    local test_json quoted_path test_output
+    local test_json test_output
     if [ -z "$HOME" ]; then
         print_error "Could not prepare statusline test: HOME is empty. Settings not modified." >&2
         exit 1
@@ -1512,6 +1568,18 @@ do_install() (
     _UPD_OWNER=$(exec sh -c 'echo "$PPID"')
     install_lock="${installed_dir%/*}/.cortado-update.lock"
     _update_lock "${installed_dir%/*}" || exit 1
+    if [ "$(current_statusline)" != "$BACKUP_LINE" ]; then
+        print_error "The statusLine in settings.json changed during the install, so it was not backed up. Settings not modified. Run the installer again." >&2
+        exit 1
+    fi
+    local kept=0
+    keep_replaced_files "$staged_runtime" "$runtime_stage/replaced-files" || kept=$?
+    if [ "$kept" -eq 2 ] || { [ "$kept" -eq 0 ] && {
+        { [ -z "$pending_backup" ] && ! stage_backup; } ||
+            ! mv -- "$runtime_stage/replaced-files" "$pending_backup/"; }; }; then
+        print_error "Could not save the files you added to $CORTADO_DIR in $BACKUP_DIR" >&2
+        exit 1
+    fi
     if [ -d "$CORTADO_DIR" ] && ! mv -- "$CORTADO_DIR" "$runtime_stage/previous/"; then
         print_error "Could not move the previous runtime at $CORTADO_DIR" >&2
         exit 1
@@ -1526,6 +1594,16 @@ do_install() (
     # Update settings.json only after successful test and promotion.
     print_info "Applying configuration to settings.json..."
 
+    # From here until settings.json is written, the newer restore point is in
+    # place and the one it replaces can go back, so neither is ever the only copy.
+    if [ "$RESTORE_PLAN" = save ]; then
+        backup_published=true
+        if ! statusline_publish_backup "$pending_backup" "$BACKUP_DIR"; then
+            print_error "Could not save backup manifest in $BACKUP_DIR" >&2
+            exit 1
+        fi
+    fi
+    statusline_settings_check "$CLAUDE_DIR" "$quoted_path" || settings_pending=true
     write_statusline_settings "$quoted_path" || exit 1
     runtime_committed=true
     if [ -f "$CLAUDE_DIR/cortado.sh" ]; then
@@ -1533,10 +1611,18 @@ do_install() (
     fi
 
     if [ -n "$pending_backup" ]; then
-        if ! mv -f "$pending_backup/manifest.json" "$BACKUP_DIR/"; then
-            print_warning "Could not replace the backup manifest. The new backup is in $pending_backup."
-        fi
+        local saved_in="$pending_backup"
         pending_backup=""
+        statusline_settle_backup "$saved_in"
+        if [ -e "$saved_in/earlier-manifest.json" ]; then
+            print_info "The backup it replaces is kept in $saved_in/earlier-manifest.json"
+        fi
+        if [ -e "$saved_in/manifest.json" ]; then
+            print_info "A copy of the statusline this replaced is in $saved_in/manifest.json"
+        fi
+        if [ -e "$saved_in/replaced-files" ]; then
+            print_info "Files that were changed or added in the replaced copy are in $saved_in/replaced-files"
+        fi
     fi
 
     # The cortado command links to the runtime now in place.
@@ -1572,8 +1658,11 @@ do_install() (
         echo ""
     fi
 
-    if [ -f "$BACKUP_MANIFEST" ]; then
-        echo -e "${GREEN}Your previous statusline was backed up.${NC}"
+    if backup_restores_something; then
+        case "$RESTORE_PLAN" in
+            save|saved) echo -e "${GREEN}Your previous statusline was backed up.${NC}" ;;
+            *) echo -e "${GREEN}Your earlier statusline is still backed up.${NC}" ;;
+        esac
         printf 'To restore it, run: %b%s --uninstall%b\n' "$CYAN" "$0" "$NC"
         echo ""
     fi
