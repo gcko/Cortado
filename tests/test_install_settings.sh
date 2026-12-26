@@ -15,7 +15,7 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 section="${INSTALL_TEST_SECTION:-all}"
 if [ "$section" = all ]; then
     run_sections INSTALL_TEST_SECTION "${INSTALL_TEST_JOBS:-4}" "${BASH_SOURCE[0]}" \
-        newer faults-settings invalid reinstall faults-probe sample fresh generation restore backup publish
+        newer first plan faults-settings invalid reinstall faults-probe sample fresh generation restore backup publish
 fi
 
 TEST_BASE=$(mktemp -d) || exit 1
@@ -231,11 +231,18 @@ exec "$FAULT_REAL_JQ" "$@"
 SH
 cat > "$fault_bin/mv" <<'SH'
 #!/bin/bash
-# signal-<before|after>-<publish|settings>: signal the process group there, and
-# again when the installer moves the replaced restore point back.
+# The installer's renames, by point: publish (the restore point), previous (the
+# copy it replaces), promote (the new one), settings, and undo-* for a rollback.
+# signal-<before|after>-<point> signals the process group there, and again when
+# the installer moves the restore point back. FAULT_UNDO fails one rollback.
 point=""
 case "$*" in
+    *'/replaced/manifest.json '*|*'/.cortado-backup/manifest.json '*) point=undo-publish ;;
     *'/snapshot.'*'/manifest.json '*) point=publish ;;
+    *'/previous/cortado '*) point=undo-previous ;;
+    *'/.cortado-install.'*'/previous/') point=previous ;;
+    *'/.cortado-install.'*'/cortado '*) point=promote ;;
+    *'/cortado '*'/.cortado-install.'*) point=undo-promote ;;
     *'/.settings.'*'/settings.json '*) point=settings ;;
 esac
 send_signal() {
@@ -243,28 +250,13 @@ send_signal() {
     kill -"$FAULT_SIGNAL" 0
     sleep 1
 }
-case "$INSTALLER_TEST_FAULT" in
-    signal-before-"${point:-none}") send_signal ;;
-    signal-after-"${point:-none}") /bin/mv "$@" || exit; send_signal; exit 0 ;;
-esac
-if [ "$INSTALLER_TEST_FAULT" = backup-publish ] && [ "$point" = publish ]; then exit 1; fi
-case "${2:-}" in
-    */.cortado-install.*/previous/cortado) ;;
-    */.cortado-install.*/cortado)
-        if [ "$INSTALLER_TEST_FAULT" = promote ]; then exit 1; fi
-        ;;
-    */.settings.*/settings.json)
-        case "$INSTALLER_TEST_FAULT" in
-            rename) exit 1 ;;
-            rename-directory) mkdir "$CLAUDE_CONFIG_DIR/settings.json" || exit 1 ;;
-        esac
-        ;;
-    */snapshot.*/manifest.json)
-        case "$INSTALLER_TEST_FAULT" in
-            backup-publish) exit 1 ;;
-            backup-publish-directory) mkdir "$CLAUDE_CONFIG_DIR/.cortado-backup/manifest.json" || exit 1 ;;
-        esac
-        ;;
+[ "$point" != "${FAULT_UNDO:-none}" ] || exit 1
+case "$INSTALLER_TEST_FAULT:$point" in
+    signal-before-publish:publish|signal-before-settings:settings) send_signal ;;
+    signal-after-"${point:-none}":*|signal-after-publish:undo-publish) /bin/mv "$@" || exit; send_signal; exit 0 ;;
+    backup-publish:publish|promote:promote|rename:settings) exit 1 ;;
+    rename-directory:settings) mkdir "$CLAUDE_CONFIG_DIR/settings.json" || exit 1 ;;
+    backup-publish-directory:publish) mkdir "$CLAUDE_CONFIG_DIR/.cortado-backup/manifest.json" || exit 1 ;;
 esac
 exec /bin/mv "$@"
 SH
@@ -429,9 +421,8 @@ fault_case() {
         BASH_ENV="$TEST_BASE/fault-env" assert_install_failure "$fault failure" "$config_dir" "$diagnostic"
     assert_rc "$fault failure keeps original settings bytes" 0 cmp -s \
         "$TEST_BASE/previous-settings" "$config_dir/settings.json"
-    assert_eq "$fault failure keeps the complete statusLine backup" \
-        '{"type":"command","command":"old-command","padding":4}' \
-        "$(jq -c '.settings_statusline' "$config_dir/.cortado-backup/manifest.json")"
+    # The line is still in settings.json, and may be another one by the next try.
+    assert_rc "$fault failure leaves no backup folder" 1 test -e "$config_dir/.cortado-backup"
     if [ "$fault" = probe-renderer ]; then
         assert_rc 'failed directory probe cleans up its sandbox' 1 test -e "$FAULT_PROBE_DIR"
     fi
@@ -489,9 +480,7 @@ if section_is invalid; then
         assert_install_failure 'read-only config directory' "$config_dir" 'Could not stage Cortado runtime'
         assert_rc 'read-only config keeps the original settings bytes' 0 cmp -s \
             "$TEST_BASE/previous-settings" "$config_dir/settings.json"
-        assert_eq 'read-only config keeps the complete statusLine backup' \
-            '{"type":"command","command":"old-command","padding":4}' \
-            "$(jq -c '.settings_statusline' "$config_dir/.cortado-backup/manifest.json")"
+        assert_rc 'read-only config leaves no restore point' 1 test -e "$config_dir/.cortado-backup/manifest.json"
     else
         printf '  SKIP: current user can write to a chmod 500 directory\n'
     fi
@@ -550,7 +539,9 @@ if section_is backup; then
             'original modular payload' "$config_dir/cortado/original"
         assert_file_contains "$backup_fault preserves the original single payload" \
             'original single-file payload' "$config_dir/cortado.sh"
-        if [ "$backup_fault" = backup-publish-directory ]; then
+        if [ "$backup_fault" = backup-publish ]; then
+            assert_rc 'a failed first backup publication leaves no backup folder' 1 test -e "$config_dir/.cortado-backup"
+        elif [ "$backup_fault" = backup-publish-directory ]; then
             assert_rc 'failed first backup publication leaves no nested manifest' 1 test -e \
                 "$config_dir/.cortado-backup/manifest.json/manifest.json"
         fi
@@ -626,6 +617,31 @@ if section_is reinstall; then
         'original single-file payload' "$config_dir/cortado.sh"
 fi
 
+# interrupted <signal> <point>: send the installer's whole process group a signal
+# at a rename, as Ctrl-C, a closing terminal or a crash would.
+export FAULT_SIGNAL_LOG="$TEST_BASE/signal.log"
+interrupted() {
+    local tries=0
+    PATH="$fault_bin:$PATH" INSTALLER_TEST_FAULT="signal-$2" FAULT_SIGNAL="$1" \
+        CLAUDE_CONFIG_DIR="$config_dir" CACHE_DIR="$config_dir/cortado-cache" \
+        perl -e 'setpgrp(0, 0); alarm 60; exec @ARGV' /bin/bash "$REPO_ROOT/install.sh" \
+        --skip-update-check --no-color --no-emoji --minimal > "$TEST_BASE/install.log" 2>&1 &
+    interrupted_group=$!
+    wait "$interrupted_group" 2>/dev/null
+    # The shell that undoes the install outlives the one that started it.
+    while kill -0 -- "-$interrupted_group" 2>/dev/null && [ "$tries" -lt 200 ]; do
+        sleep 0.1
+        tries=$((tries + 1))
+    done
+    [ "$tries" -ge 200 ] || interrupted_group=""
+    assert_not_contains "$1 $2 stops the install" 'Installation Complete!' "$(cat "$TEST_BASE/install.log")"
+    assert_file_contains "$1 $2 reached its point" "signal-$2" "$FAULT_SIGNAL_LOG"
+    : > "$FAULT_SIGNAL_LOG"
+}
+
+# uninstall_as <answers>: uninstall from $config_dir, with the output in uninstall.log.
+uninstall_as() { printf '%b' "$1" | run_installer "$config_dir" --uninstall > "$TEST_BASE/uninstall.log" 2>&1; }
+
 if section_is newer; then
     # A line set since the first install replaces the restore point. Each case
     # stops that install at one point, starting from the same directory.
@@ -671,31 +687,9 @@ if section_is newer; then
     assert_rc 'a line that changes during the install leaves the restore point' 0 cmp -s \
         "$TEST_BASE/newer.saved/.cortado-backup/manifest.json" "$manifest"
 
-    # interrupted <signal> <point>: send the installer's whole process group a
-    # signal just before or after a rename, as Ctrl-C, a closing terminal or a
-    # crash would.
-    interrupted() {
-        local tries=0
-        start_over
-        PATH="$fault_bin:$PATH" INSTALLER_TEST_FAULT="signal-$2" FAULT_SIGNAL="$1" \
-            CLAUDE_CONFIG_DIR="$config_dir" CACHE_DIR="$config_dir/cortado-cache" \
-            perl -e 'setpgrp(0, 0); alarm 60; exec @ARGV' /bin/bash "$REPO_ROOT/install.sh" \
-            --skip-update-check --no-color --no-emoji --minimal > "$TEST_BASE/install.log" 2>&1 &
-        interrupted_group=$!
-        wait "$interrupted_group" 2>/dev/null
-        # The shell that undoes the install outlives the one that started it.
-        while kill -0 -- "-$interrupted_group" 2>/dev/null && [ "$tries" -lt 200 ]; do
-            sleep 0.1
-            tries=$((tries + 1))
-        done
-        [ "$tries" -ge 200 ] || interrupted_group=""
-        assert_not_contains "$1 $2 stops the install" 'Installation Complete!' "$(cat "$TEST_BASE/install.log")"
-        assert_file_contains "$1 $2 reached its point" "signal-$2" "$TEST_BASE/signal.log"
-        : > "$TEST_BASE/signal.log"
-    }
-    export FAULT_SIGNAL_LOG="$TEST_BASE/signal.log"
     for signal in TERM KILL; do
-        for point in before-publish after-publish before-settings after-settings; do
+        for point in before-publish after-publish after-previous before-settings after-settings; do
+            start_over
             interrupted "$signal" "$point"
             assert_contains "$signal $point: the first line is on disk" old-command "$(saved_lines)"
             if [ "$point" = after-settings ]; then
@@ -703,17 +697,34 @@ if section_is newer; then
                 assert_rc "$signal $point: the copy it runs is there" 0 test -x "$config_dir/cortado/cortado.sh"
                 assert_eq "$signal $point: the newer line is the restore point" newer-command \
                     "$(jq -r .settings_statusline.command "$manifest")"
+                assert_not_contains "$signal $point: nothing is rolled back" 'Could not' "$(cat "$TEST_BASE/install.log")"
             else
                 assert_rc "$signal $point: settings.json is unchanged" 0 cmp -s "$TEST_BASE/newer.saved/settings.json" "$settings"
-                [ "$signal" = KILL ] || assert_unchanged "$signal $point"
+                [ "$signal" = KILL ] || { assert_unchanged "$signal $point"; continue; }
             fi
             # Whatever was left behind, installing and uninstalling works as usual.
             install_minimal "$config_dir"
             assert_contains "$signal $point, then an install: the first line is on disk" old-command "$(saved_lines)"
-            printf '1\nn\n' | run_installer "$config_dir" --uninstall > "$TEST_BASE/uninstall.log" 2>&1
+            uninstall_as '1\nn\n'
             assert_eq "$signal $point, then an install: uninstall restores the newer line" "$newer" \
                 "$(jq -c .statusLine "$settings")"
         done
+    done
+
+    # A rollback that fails too deletes nothing it could not put back.
+    for undo in undo-publish undo-promote undo-previous; do
+        start_over
+        case "$undo" in
+            undo-publish) diagnostic='Could not undo the new backup' ;;
+            undo-promote) diagnostic='Could not roll back the new runtime' ;;
+            undo-previous) diagnostic='Could not restore' ;;
+        esac
+        PATH="$fault_bin:$PATH" INSTALLER_TEST_FAULT=rename FAULT_UNDO="$undo" \
+            assert_install_failure "a failed $undo" "$config_dir" "$diagnostic"
+        assert_contains "a failed $undo: the first line is on disk" old-command "$(saved_lines)"
+        assert_rc "a failed $undo: the newer line is still set" 0 cmp -s "$TEST_BASE/newer.saved/settings.json" "$settings"
+        assert_contains "a failed $undo: the copy it replaced is on disk" cortado.conf \
+            "$(grep -rlx '# my edit' "$config_dir")"
     done
 
     # With no restore point there is no backup folder to leave behind either.
@@ -765,6 +776,208 @@ if section_is newer; then
     install_minimal "$config_dir"
     assert_eq 'an unreadable restore point gives way to an older single-file line' "$config_dir/cortado.sh" \
         "$(jq -r .settings_statusline.command "$manifest" 2>/dev/null)"
+fi
+
+if section_is first; then
+    # A first install over a hand-made script, its directory and the line that runs
+    # it, stopped at each rename.
+    config_dir="$TEST_BASE/first"
+    settings="$config_dir/settings.json"
+    mkdir -p "$config_dir/cortado" || exit 1
+    printf '#!/bin/sh\necho mine\n' | tee "$config_dir/cortado.sh" > "$config_dir/cortado/cortado.sh"
+    printf 'my notes\n' > "$config_dir/cortado/notes"
+    chmod +x "$config_dir/cortado.sh" "$config_dir/cortado/cortado.sh" || exit 1
+    set_first_line() { jq -n --arg c "$1" '{statusLine: {type: "command", command: $c}, other: true}' > "$settings"; }
+    # What a stopped install leaves beside the user's files is not compared.
+    assert_as_before() {
+        assert_empty "$1" "$(diff -r -x cortado-cache -x .cortado-backup -x '.cortado-install.*' -x '.settings.*' -x .cortado-update.lock \
+            "$TEST_BASE/first.saved" "$config_dir" 2>&1)"
+    }
+    for line in single directory; do
+        case "$line" in
+            single) set_first_line "$config_dir/cortado.sh" ;;
+            directory) set_first_line "$config_dir/cortado/cortado.sh" ;;
+        esac
+        rm -rf "$TEST_BASE/first.saved" && cp -pR "$config_dir" "$TEST_BASE/first.saved" || exit 1
+        for point in before-publish after-publish after-previous after-promote after-settings; do
+            interrupted KILL "$point"
+            install_minimal "$config_dir"
+            uninstall_as '1\nn\n'
+            assert_as_before "a first install killed $point ($line), then another: uninstall restores everything"
+            rm -rf "$config_dir" && cp -pR "$TEST_BASE/first.saved" "$config_dir" || exit 1
+        done
+    done
+    interrupted TERM before-settings
+    assert_empty 'a first install stopped by TERM changes nothing' \
+        "$(diff -r -x cortado-cache "$TEST_BASE/first.saved" "$config_dir" 2>&1)"
+fi
+
+if section_is plan; then
+    # Which statusline a reinstall makes the one to restore. Each case starts from
+    # a finished install whose backup is good (it holds old-command), overwritten
+    # (as 2.2.0 left it after a reinstall) or not there.
+    config_dir="$TEST_BASE/plan"
+    settings="$config_dir/settings.json"
+    manifest="$config_dir/.cortado-backup/manifest.json"
+    mkdir "$config_dir" && printf '%s\n' "$old_settings" > "$settings" || exit 1
+    install_minimal "$config_dir" || exit 1
+    own_line=$(jq -c .statusLine "$settings")
+    cp -pR "$config_dir" "$TEST_BASE/saved.good" && cp -pR "$config_dir" "$TEST_BASE/saved.none" &&
+        rm -r "$TEST_BASE/saved.none/.cortado-backup" && cp -pR "$config_dir" "$TEST_BASE/saved.overwritten" || exit 1
+    old_snapshot=.cortado-backup/snapshot.old/cortado
+    mkdir "$TEST_BASE/saved.overwritten/.cortado-backup/snapshot.old" &&
+        cp -R "$config_dir/cortado" "$TEST_BASE/saved.overwritten/$old_snapshot" &&
+        jq -n --argjson line "$own_line" --arg b "$config_dir/$old_snapshot" --arg o "$config_dir/cortado" \
+            '{timestamp: "t", files: [{original: $o, backup: $b, type: "directory"}], settings_statusline: $line}' \
+            > "$TEST_BASE/saved.overwritten/.cortado-backup/manifest.json" || exit 1
+    start_from() { rm -rf "$config_dir" && cp -pR "$TEST_BASE/saved.$1" "$config_dir" || exit 1; }
+    set_line() {
+        jq --arg c "$1" '.statusLine = {type: "command", command: $c}' "$settings" > "$TEST_BASE/new.json" &&
+            mv "$TEST_BASE/new.json" "$settings" || exit 1
+    }
+    line() { jq -r '.statusLine.command // empty' "$settings"; }
+    restore_point() { jq -r '.settings_statusline.command' "$manifest" 2>/dev/null; }
+    # The line is in some manifest of the backup folder, restore point or not.
+    kept_lines() { find "$config_dir/.cortado-backup" -name '*manifest.json' -exec jq -r .settings_statusline.command {} +; }
+
+    # The user's own ~/.claude/cortado.sh, which installing removes.
+    for backup in good overwritten; do
+        start_from "$backup"
+        printf '#!/bin/sh\necho MY-SINGLE\n' > "$config_dir/cortado.sh" && chmod +x "$config_dir/cortado.sh" || exit 1
+        cp -p "$config_dir/cortado.sh" "$TEST_BASE/my-single" || exit 1
+        set_line "$config_dir/cortado.sh"
+        install_minimal "$config_dir"
+        uninstall_as '1\ny\n'
+        assert_eq "my own cortado.sh with the backup $backup: the line is back" "$config_dir/cortado.sh" "$(line)"
+        assert_rc "my own cortado.sh with the backup $backup: the script is back" 0 cmp -s "$TEST_BASE/my-single" "$config_dir/cortado.sh"
+        assert_rc "my own cortado.sh with the backup $backup: Cortado is gone" 1 test -e "$config_dir/cortado"
+    done
+
+    # A line of the user's own set since the first install, and lines that are Cortado.
+    mkdir "$TEST_BASE/tools" && printf '#!/bin/sh\necho mine\n' > "$TEST_BASE/tools/cortado.sh" || exit 1
+    for line in "$TEST_BASE/tools/cortado.sh" 'my-statusline --theme cortado' "my-statusline --style='cortado'" \
+        'my-statusline --style=cortado | head -1'; do
+        start_from good
+        set_line "$line"
+        install_minimal "$config_dir"
+        assert_eq "'$line' becomes the one to restore" "$line" "$(restore_point)"
+        assert_eq "'$line': the copy of Cortado it replaces is not to be restored" '[]' "$(jq -c .files "$manifest")"
+    done
+    ln -s "$REPO_ROOT/cortado.sh" "$TEST_BASE/tools/cortado" || exit 1
+    for line in "$REPO_ROOT/cortado.sh" "$TEST_BASE/tools/cortado" 'timeout 5 cortado' "timeout 5 $config_dir/cortado/cortado.sh"; do
+        start_from good
+        set_line "$line"
+        install_minimal "$config_dir"
+        assert_eq "'$line' is Cortado: the first backup stays the one to restore" old-command "$(restore_point)"
+        assert_contains "'$line' is kept in the backup folder" "$line" "$(kept_lines)"
+    done
+    assert_contains 'the installer names the folder with the copy' "is in $(ls -d "$config_dir"/.cortado-backup/snapshot.*/manifest.json | sed 's|/manifest.json$||')" \
+        "$(cat "$TEST_BASE/install.log")"
+
+    # An overwritten backup counts as none: whatever is there now is the earliest.
+    start_from overwritten
+    set_line "$REPO_ROOT/cortado.sh"
+    install_minimal "$config_dir"
+    assert_eq 'a line that runs a clone replaces an overwritten backup' "$REPO_ROOT/cortado.sh" "$(restore_point)"
+    assert_rc 'the overwritten backup stays readable beside it' 0 cmp -s \
+        "$TEST_BASE/saved.overwritten/.cortado-backup/manifest.json" "$config_dir"/.cortado-backup/snapshot.*/earlier-manifest.json
+
+    # Before a first install, a line that calls another copy is the earlier one.
+    start_from none
+    rm -r "$config_dir/cortado" || exit 1
+    set_line "timeout 5 $REPO_ROOT/cortado.sh"
+    install_minimal "$config_dir"
+    assert_eq 'a first install saves a line that calls a clone' "timeout 5 $REPO_ROOT/cortado.sh" "$(restore_point)"
+
+    # With no first backup, a line that calls the installed copy came after it.
+    # Restoring it would leave a statusline that runs nothing.
+    start_from none
+    wrapper="timeout 5 $config_dir/cortado/cortado.sh"
+    set_line "$wrapper"
+    install_minimal "$config_dir"
+    assert_rc 'a wrapper with no first backup makes no restore point' 1 test -e "$manifest"
+    assert_eq 'a wrapper with no first backup is kept in the backup folder' "$wrapper" "$(kept_lines)"
+    uninstall_as ''
+    assert_empty 'a wrapper with no first backup: uninstall removes the statusLine' "$(line)"
+
+    # Older files and no statusLine, changed between an uninstall and an install.
+    config_dir="$TEST_BASE/files-only"
+    settings="$config_dir/settings.json"
+    manifest="$config_dir/.cortado-backup/manifest.json"
+    mkdir -p "$config_dir/cortado" && printf '{"other":true}\n' > "$settings" || exit 1
+    printf 'old notes\n' > "$config_dir/cortado/notes"
+    install_minimal "$config_dir"
+    assert_file_contains 'the installer names the folder with the replaced files' 'A copy of what this install replaced is in ' \
+        "$TEST_BASE/install.log"
+    uninstall_as '1\nn\n'
+    assert_file_contains 'files with no line are restored' 'old notes' "$config_dir/cortado/notes"
+    cp "$manifest" "$TEST_BASE/files-manifest" || exit 1
+    install_minimal "$config_dir"
+    assert_rc 'files that are already saved leave the restore point as it is' 0 cmp -s "$TEST_BASE/files-manifest" "$manifest"
+    uninstall_as '1\nn\n'
+    printf 'newest notes\n' > "$config_dir/cortado/notes"
+    rm "$settings" || exit 1
+    install_minimal "$config_dir"
+    uninstall_as '1\nn\n'
+    assert_file_contains 'files with no line, changed since: the newest are restored' 'newest notes' "$config_dir/cortado/notes"
+
+    # A script made by hand that is laid out as Cortado is, but not installed by it.
+    config_dir="$TEST_BASE/hand-made"
+    settings="$config_dir/settings.json"
+    mkdir -p "$config_dir/cortado/modules" || exit 1
+    printf '#!/bin/sh\necho hand-made\n' > "$config_dir/cortado/cortado.sh" && chmod +x "$config_dir/cortado/cortado.sh" || exit 1
+    printf '# mine\n' | tee "$config_dir/cortado/modules/utils.sh" > "$config_dir/cortado/cortado.conf"
+    printf '{}\n' > "$settings"
+    # The same command text as the installer writes.
+    set_line "$(jq -nr --arg path "$(cd "$config_dir" && pwd -P)/cortado/cortado.sh" '$path | @sh')"
+    cp -pR "$config_dir" "$TEST_BASE/hand-made.saved" || exit 1
+    install_minimal "$config_dir"
+    # A single file added since does not take that copy's place.
+    printf 'added later\n' > "$config_dir/cortado.sh"
+    install_minimal "$config_dir"
+    uninstall_as '1\ny\n'
+    assert_empty 'a hand-made copy with modules is restored, line and files' \
+        "$(diff -r -x cortado-cache "$TEST_BASE/hand-made.saved" "$config_dir" 2>&1)"
+
+    # A line whose copy is gone, and a single file: nothing to restore, or to lose.
+    config_dir="$TEST_BASE/stale"
+    settings="$config_dir/settings.json"
+    mkdir "$config_dir" && printf '{}\n' > "$settings" && printf 'my single file\n' > "$config_dir/cortado.sh" || exit 1
+    set_line "$config_dir/cortado/cortado.sh"
+    install_minimal "$config_dir"
+    assert_eq 'a single file beside a stale line is kept in the backup folder' 'my single file' \
+        "$(cat "$config_dir"/.cortado-backup/snapshot.*/cortado.sh 2>/dev/null)"
+
+    # A linked config directory: the line holds the physical path, not the link's.
+    mkdir "$TEST_BASE/linked-physical" && ln -s "$TEST_BASE/linked-physical" "$TEST_BASE/linked" || exit 1
+    config_dir="$TEST_BASE/linked"
+    settings="$config_dir/settings.json"
+    manifest="$config_dir/.cortado-backup/manifest.json"
+    install_minimal "$config_dir"
+    rm -r "$config_dir/cortado" || exit 1
+    install_minimal "$config_dir"
+    assert_rc "a linked config directory: a reinstall makes no restore point of Cortado's own line" 1 test -e "$manifest"
+    mkdir -p "$config_dir/.cortado-backup" &&
+        jq '{timestamp: "t", files: [], settings_statusline: .statusLine}' "$settings" > "$manifest" || exit 1
+    uninstall_as '1\ny\n'
+    assert_eq 'a linked config directory: uninstall leaves only settings.json' "settings.json" "$(ls -A "$config_dir")"
+    assert_eq 'a linked config directory: uninstall removes the statusLine' '{}' "$(jq -c . "$settings")"
+
+    # A FIFO where the restore point goes is refused, not read.
+    config_dir="$TEST_BASE/plan"
+    settings="$config_dir/settings.json"
+    manifest="$config_dir/.cortado-backup/manifest.json"
+    start_from good
+    set_line newer-command
+    rm "$manifest" && mkfifo "$manifest" || exit 1
+    CLAUDE_CONFIG_DIR="$config_dir" CACHE_DIR="$config_dir/cortado-cache" perl -e 'alarm 30; exec @ARGV' /bin/bash \
+        "$REPO_ROOT/install.sh" --minimal --skip-update-check --no-color --no-emoji > "$TEST_BASE/install.log" 2>&1
+    assert_eq 'a FIFO at the restore point: the install fails' 1 "$?"
+    # Opening it for both ends lets go of anything still waiting to read it.
+    : <> "$manifest"
+    assert_file_contains 'a FIFO at the restore point: the installer says why' 'Could not save backup manifest' "$TEST_BASE/install.log"
+    assert_rc 'a FIFO at the restore point is left there' 0 test -p "$manifest"
+    assert_eq 'a FIFO at the restore point: the line stays' newer-command "$(line)"
 fi
 
 if section_is generation; then
@@ -825,9 +1038,11 @@ if section_is restore; then
     space_dir="$TEST_BASE/with space"
     fresh_install 'with space'
 
-    # A copy made by hand at the path the installer uses, which README.md marks,
-    # with its line edited. Installing backs up both and preserves other keys.
-    : > "$space_dir/cortado/README.md" || exit 1
+    # A copy made by hand at the path the installer uses, so without the line it
+    # writes in cortado.conf, and with an edited statusLine. Installing backs up
+    # both and preserves other keys.
+    unmark() { grep -v '^# Generated by install.sh$' "$1" > "$TEST_BASE/unmarked" && cp "$TEST_BASE/unmarked" "$1" || exit 1; }
+    unmark "$space_dir/cortado/cortado.conf"
     settings="$space_dir/settings.json"
     manifest="$space_dir/.cortado-backup/manifest.json"
     jq '.includeCoAuthoredBy = true | .statusLine.padding = 4' "$settings" > "$TEST_BASE/settings.json" || exit 1
@@ -864,7 +1079,7 @@ if section_is restore; then
     settings="$config_dir/settings.json"
     manifest="$config_dir/.cortado-backup/manifest.json"
     INSTALLER_XPG_ECHO=true install_minimal "$config_dir"
-    : > "$config_dir/cortado/README.md" || exit 1
+    unmark "$config_dir/cortado/cortado.conf"
     jq '.statusLine.padding = 7' "$settings" > "$TEST_BASE/settings.json" || exit 1
     mv "$TEST_BASE/settings.json" "$settings" || exit 1
     original_statusline=$(jq -ce '.statusLine' "$settings") || exit 1

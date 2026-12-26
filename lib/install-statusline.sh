@@ -36,18 +36,16 @@ detect_existing_statusline() {
 }
 
 # plan_backup: decide what this install does with the restore point. Set
-# RESTORE_PLAN and STATUSLINE_RECORD (statusline_restore_plan), BACKUP_SAVES to
-# true when a snapshot is needed, and BACKUP_LINE to the statusLine this saw.
+# RESTORE_PLAN (statusline_restore_plan), BACKUP_SAVES to true when there is
+# something to take a copy of, and BACKUP_LINE to the statusLine this saw.
 plan_backup() {
     local older_files=false
-    if _older_directory_present || [ -f "$CLAUDE_DIR/cortado.sh" ]; then
-        older_files=true
-    fi
+    ! _older_files_unsaved || older_files=true
     BACKUP_LINE=$(current_statusline)
     statusline_restore_plan "$SETTINGS_FILE" "$BACKUP_MANIFEST" "$CLAUDE_DIR" "$older_files"
     RESTORE_PLAN="$REPLY"
     BACKUP_SAVES=false
-    if [ "$RESTORE_PLAN" = save ] || [ "$STATUSLINE_RECORD" = true ] || [ "$older_files" = true ]; then
+    if [ -d "$CORTADO_DIR" ] || [ -f "$CLAUDE_DIR/cortado.sh" ] || [ "$RESTORE_PLAN" = save ]; then
         BACKUP_SAVES=true
     fi
 }
@@ -60,6 +58,24 @@ current_statusline() {
 # True when the runtime path holds a directory that is not a copy this installer made.
 _older_directory_present() {
     [ -d "$CORTADO_DIR" ] && ! cortado_is_installed_copy "$CORTADO_DIR"
+}
+
+# True when installing replaces a file or directory the installer did not make
+# and the restore point does not hold as it is now. One it holds may be what an
+# interrupted install had not got to yet, so it must not become all there is.
+_older_files_unsaved() {
+    local path backup
+    for path in "$CORTADO_DIR" "$CLAUDE_DIR/cortado.sh"; do
+        if [ "$path" = "$CORTADO_DIR" ]; then
+            _older_directory_present || continue
+        elif [ ! -f "$path" ]; then
+            continue
+        fi
+        [ -f "$BACKUP_MANIFEST" ] || return 0
+        backup=$(jq -r --arg path "$path" '.files[] | select(.original == $path) | .backup' "$BACKUP_MANIFEST" 2>/dev/null)
+        diff -r -- "$backup" "$path" >/dev/null 2>&1 || return 0
+    done
+    return 1
 }
 
 # True when the restore point holds something a restore would put back.
@@ -90,8 +106,8 @@ explain_backup_plan() {
 }
 
 # backup_existing_statusline <snapshot>: copy the statusLine and the files that
-# installing replaces into <snapshot>, listed in its manifest.json. A copy of
-# Cortado the installer made is not one of them, so a restore never brings it back.
+# installing replaces into <snapshot>. Its manifest.json lists the ones a restore
+# puts back, which a copy of Cortado the installer made is not.
 backup_existing_statusline() {
     local snapshot="$1"
     print_info "Backing up existing statusline configuration..."
@@ -104,9 +120,11 @@ backup_existing_statusline() {
         *) return 1 ;;
     esac
 
-    if _older_directory_present; then
-        local backup_modular="$snapshot/cortado"
+    local backup_modular="$snapshot/cortado"
+    if [ -d "$CORTADO_DIR" ]; then
         cp -r "$CORTADO_DIR" "$backup_modular" || return 1
+    fi
+    if _older_directory_present; then
         manifest=$(printf '%s\n' "$manifest" | jq --arg path "$backup_modular" --arg orig "$CORTADO_DIR" \
             '.files += [{"original": $orig, "backup": $path, "type": "directory"}]' 2>/dev/null) || return 1
         print_success "Backed up Cortado directory"
@@ -123,29 +141,11 @@ backup_existing_statusline() {
     printf '%s\n' "$manifest" > "$snapshot/manifest.json"
 }
 
-# keep_replaced_files <staged runtime> <dir>: the files in the installed copy
-# that no release ships, such as a cortado.conf edited there, are gone after the
-# swap. Copy each that the new runtime does not hold as it is into a new <dir>.
-# Returns 0 when one was copied, 1 when there was none and 2 when it failed.
-keep_replaced_files() {
-    local entry copied=1
-    cortado_is_installed_copy "$CORTADO_DIR" || return 1
-    for entry in "$CORTADO_DIR"/* "$CORTADO_DIR"/.[!.]* "$CORTADO_DIR"/..?*; do
-        [ -e "$entry" ] || [ -L "$entry" ] || continue
-        case "${entry##*/}" in
-            cortado.sh|install.sh|VERSION|modules|lib) continue ;;
-        esac
-        ! diff -r -- "$entry" "$1/${entry##*/}" >/dev/null 2>&1 || continue
-        (umask 077; mkdir -p -- "$2") && cp -pR -- "$entry" "$2/" || return 2
-        copied=0
-    done
-    return "$copied"
-}
-
-# restore_from_backup <kind>: put back the files and the statusLine the backup
-# holds, over a current statusLine of that kind (statusline_kind) that is not
-# someone else's. Fails when the saved statusLine was not put back, so the
-# caller keeps the backup.
+# restore_from_backup <kind> <overwritten>: put back the files and the statusLine
+# the backup holds, over a current statusLine of that kind (statusline_kind) that
+# is not someone else's. In an <overwritten> one that line is Cortado's, so
+# remove the current one instead. Fails when the saved statusLine was not put
+# back, so the caller keeps the backup.
 restore_from_backup() {
     if [ ! -f "$BACKUP_MANIFEST" ]; then
         print_error "No backup manifest found at $BACKUP_MANIFEST"
@@ -153,17 +153,18 @@ restore_from_backup() {
         return 1
     fi
 
-    local current_kind="$1" manifest
-    print_info "Restoring previous statusline from backup..."
-    echo ""
-
+    local current_kind="$1" overwritten="$2" manifest
     manifest=$(cat "$BACKUP_MANIFEST") || {
         print_error "Could not read backup manifest"
         return 1
     }
 
-    local timestamp=$(printf '%s\n' "$manifest" | jq -r '.timestamp // "unknown"')
-    print_info "Restoring from backup created at: $timestamp"
+    if [ "$overwritten" = false ]; then
+        local timestamp=$(printf '%s\n' "$manifest" | jq -r '.timestamp // "unknown"')
+        print_info "Restoring previous statusline from backup..."
+        echo ""
+        print_info "Restoring from backup created at: $timestamp"
+    fi
 
     # Restore files
     printf '%s\n' "$manifest" | jq -c '.files[]' 2>/dev/null | while read -r file_info; do
@@ -187,6 +188,10 @@ restore_from_backup() {
         fi
     done
 
+    if [ "$overwritten" = true ]; then
+        remove_cortado_statusline "$current_kind" "Removed statusLine from settings.json"
+        return
+    fi
     restore_saved_statusline "$current_kind" "$(printf '%s\n' "$manifest" | jq '.settings_statusline')" || return 1
 
     echo ""

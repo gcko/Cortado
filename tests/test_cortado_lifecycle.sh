@@ -180,7 +180,16 @@ assert_rc 'setup over a line that calls Cortado makes no restore point' 1 test -
 assert_eq 'setup over a line that calls Cortado keeps a copy of it' 'timeout 5 /old/copy/cortado.sh' \
     "$(cat "$cfg"/.cortado-backup/snapshot.*/manifest.json 2>/dev/null | jq -r .settings_statusline.command)"
 
-# A settings.json that cannot be replaced puts the older backup back.
+# A script of the user's own is not Cortado because of its name.
+new_case
+mkdir -p "$cfg" "$root/tools" && printf '#!/bin/sh\n' > "$root/tools/cortado.sh" || exit 1
+jq -n --arg c "$(quoted "$root/tools/cortado.sh")" '{statusLine: {type: "command", command: $c}}' > "$settings"
+run "$REPO_ROOT/cortado.sh" setup
+assert_eq "setup backs up a line that runs the user's own cortado.sh" "$(quoted "$root/tools/cortado.sh")" \
+    "$(jq -r .settings_statusline.command "$manifest" 2>/dev/null)"
+
+# A settings.json that cannot be replaced puts the older backup back, or leaves
+# none when there was none.
 new_case
 mkdir -p "$cfg/.cortado-backup"
 printf '%s\n' '{"timestamp":"t","files":[],"settings_statusline":{"type":"command","command":"first"}}' > "$manifest"
@@ -197,6 +206,10 @@ RUN_PATH="$root/mv-bin:$BASE_PATH" run "$REPO_ROOT/cortado.sh" setup
 assert_eq 'setup that cannot write settings.json exits 1' 1 "$status"
 assert_rc 'setup that cannot write settings.json changes nothing, the backup included' 0 \
     diff -r -x cortado-cache "$root/cfg.before" "$cfg"
+rm -r "$cfg/.cortado-backup" || exit 1
+RUN_PATH="$root/mv-bin:$BASE_PATH" run "$REPO_ROOT/cortado.sh" setup
+assert_eq 'a first setup that cannot write settings.json exits 1' 1 "$status"
+assert_rc 'a first setup that cannot write settings.json leaves no backup' 1 test -e "$cfg/.cortado-backup"
 
 # --- settings.json it cannot use: refused, nothing changed -----------------------
 for shape in garbage two-docs array string directory; do
@@ -1117,6 +1130,23 @@ restore '1\nn\n'
 assert_rc 'an older backup of Cortado alone: Cortado is not put back' 1 test -e "$runtime"
 assert_eq 'an older backup of Cortado alone: the statusLine is removed' '{}' "$(jq -c . "$settings")"
 assert_contains 'an older backup of Cortado alone: uninstall says why' 'No earlier statusline can be restored' "$out"
+# The same reinstall also saved a single file of the user's own, which it removed.
+for line in null "$(jq -n --arg c "$(quoted "$cfg/cortado/cortado.sh")" '{type:"command",command:$c}')"; do
+    old_backup "$line"
+    [ "$line" = null ] || line=$(jq -c .statusLine "$settings")
+    printf 'my own script\n' > "$cfg/.cortado-backup/snapshot.x/cortado.sh"
+    jq --argjson line "$line" --arg b "$cfg/.cortado-backup/snapshot.x/cortado.sh" --arg o "$cfg/cortado.sh" \
+        '.settings_statusline = $line | .files += [{original:$o,backup:$b,type:"file"}]' "$manifest" > "$root/new.json" &&
+        mv "$root/new.json" "$manifest" || exit 1
+    [ "$line" = null ] && what='no line' || what="Cortado's line"
+    restore
+    assert_eq "an older backup of $what and my file: the file is back" 'my own script' "$(cat "$cfg/cortado.sh" 2>/dev/null)"
+    assert_rc "an older backup of $what and my file: Cortado is not put back" 1 test -e "$runtime"
+    assert_eq "an older backup of $what and my file: the statusLine is removed" '{}' "$(jq -c . "$settings")"
+    assert_rc "an older backup of $what and my file: the backup goes when told to" 1 test -e "$cfg/.cortado-backup"
+done
+assert_contains "an older backup of Cortado's line and my file: uninstall says why the line is gone" \
+    "the statusLine saved in $cfg/.cortado-backup is Cortado's own" "$out"
 old_backup "$calls"
 restore '1\nn\n'
 assert_eq 'a saved line that calls Cortado is restored' "$calls" "$(statusline "$settings")"
@@ -1137,10 +1167,8 @@ cp "$home/.local/bin/cortado" "$cfg/cortado.sh" || exit 1
 install_sandbox
 assert_rc 'a reinstall over added files makes no restore point' 1 test -e "$manifest"
 assert_eq 'a reinstall keeps a file added to the replaced copy' mine \
-    "$(cat "$cfg"/.cortado-backup/snapshot.*/replaced-files/my-notes.txt 2>/dev/null)"
+    "$(cat "$cfg"/.cortado-backup/snapshot.*/cortado/my-notes.txt 2>/dev/null)"
 assert_rc 'a reinstall keeps an older single file it removes' 0 cmp -s "$REPO_ROOT/cortado.sh" "$cfg"/.cortado-backup/snapshot.*/cortado.sh
-assert_not_contains 'a reinstall does not copy settings nobody changed' cortado.conf \
-    "$(ls "$cfg"/.cortado-backup/snapshot.*/replaced-files 2>/dev/null)"
 restore ''
 assert_eq 'uninstall then removes the statusLine without asking' '{}' "$(jq -c . "$settings")"
 assert_contains 'uninstall names the folder with those copies' "$cfg/.cortado-backup" "$out"
@@ -1188,13 +1216,47 @@ LINES
 own=$(quoted "$runtime/cortado.sh")
 copy_of() { cp -R "$REPO_ROOT/cortado.sh" "$REPO_ROOT/VERSION" "$REPO_ROOT/lib" "$REPO_ROOT/modules" "$1/"; }
 mkdir "$root/saved/installed" "$root/saved/clone" "$root/saved/script" || exit 1
-copy_of "$root/saved/installed" && copy_of "$root/saved/clone" && : > "$root/saved/clone/README.md" || exit 1
+copy_of "$root/saved/installed" && copy_of "$root/saved/clone" || exit 1
+# The installer writes the cortado.conf in its copy. A clone has the one Cortado ships.
+printf '# Generated by install.sh\n' > "$root/saved/installed/cortado.conf"
+cp "$REPO_ROOT/cortado.conf" "$root/saved/clone/" || exit 1
 printf '#!/bin/sh\n' > "$root/saved/script/cortado.sh"
 ln -s "$root/saved/installed" "$root/saved/link"
 assert_eq "its own line with the installer's copy" yes "$(overwritten_by "$own" "$root/saved/installed")"
 assert_eq 'its own line with a copy that is gone' yes "$(overwritten_by "$own" "$root/saved/gone")"
 for shape in clone script link; do
     assert_eq "its own line with a $shape put there by hand is an earlier one" no "$(overwritten_by "$own" "$root/saved/$shape")"
+done
+: > "$root/saved/installed/README.md"
+assert_eq "a file added to the installer's copy does not make it a clone" yes "$(overwritten_by "$own" "$root/saved/installed")"
+
+# reads_as <function>: what a lib/statusline-settings.sh test says of that manifest.
+reads_as() {
+    # shellcheck disable=SC2016 # Expanded by the inner shell.
+    HOME="$home" CLAUDE_CONFIG_DIR="$cfg" PATH="$BASE_PATH" /bin/bash -c \
+        '. "$1"; if "$2" "$3" "$4"; then printf yes; else printf no; fi' _ \
+        "$REPO_ROOT/lib/statusline-settings.sh" "$1" "$root/overwritten.json" "$cfg" 2>&1
+}
+shape='{"timestamp":"t","files":[],"settings_statusline":null}'
+printf '%s\n' "$shape" > "$root/overwritten.json"
+assert_eq 'one manifest is readable' yes "$(reads_as statusline_backup_readable)"
+while IFS= read -r body; do
+    printf '%s\n' "$body" > "$root/overwritten.json"
+    assert_eq "not one manifest: $body" no "$(reads_as statusline_backup_readable)"
+done <<LINES
+$shape $shape
+{"timestamp":"t","files":[]}
+{"timestamp":"t","settings_statusline":null}
+{"timestamp":"t","files":{},"settings_statusline":null}
+[]
+LINES
+# With no line, only Cortado's copy on its own says a reinstall overwrote it.
+for extra in '' "$root/saved/script/cortado.sh"; do
+    jq -n --arg b "$root/saved/installed" --arg extra "$extra" '{timestamp: "t", settings_statusline: null,
+        files: ([{backup: $b, type: "directory"}] + if $extra == "" then [] else [{backup: $extra, type: "file"}] end)}' \
+        > "$root/overwritten.json"
+    [ -z "$extra" ] && want=yes || want=no
+    assert_eq "no line, and Cortado's copy${extra:+ beside another file}: overwritten" "$want" "$(reads_as statusline_backup_overwritten)"
 done
 
 # The installed copy's own cortado uninstall follows the same rule.
@@ -1264,6 +1326,8 @@ for own in "$brew/bin/cortado" "$brew/opt/cortado/libexec/cortado.sh"; do
     jq -n --arg c "$brew/bin/cortado" '{model:"x",statusLine:{type:"command",command:$c}}' > "$settings"
     run "$brew/bin/cortado" uninstall
     assert_eq "Homebrew uninstall does not put back its own line (${own#"$brew"/})" '{"model":"x"}' "$(jq -c . "$settings")"
+    assert_contains "Homebrew uninstall over its own line says why (${own#"$brew"/})" \
+        "No earlier statusline can be restored: the statusLine saved in $cfg/.cortado-backup is Cortado's own" "$out"
 done
 # shellcheck disable=SC2088 # The tilde is part of the command text.
 single='{"command":"~/.claude/cortado.sh","type":"command"}'

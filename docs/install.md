@@ -61,7 +61,7 @@ Every install (interactive, `--defaults`, `--minimal` or `--force`) also creates
 `cortado setup` sets `statusLine` in `$CLAUDE_CONFIG_DIR/settings.json` (usually `~/.claude/settings.json`) to the copy of Cortado it runs from. From a clone, run `./cortado.sh setup`.
 
 - It changes only `statusLine` and keeps every other setting. A missing `settings.json` is created.
-- It saves the `statusLine` it replaces where the installer does (readable only by you), so `cortado uninstall` can restore it. Running it again follows the same rule as a reinstall (see [Reinstalling and your earlier statusline](#reinstalling-and-your-earlier-statusline)). A `statusLine` that runs Cortado is never saved as the one to restore. If it runs Cortado as part of a longer command, a copy is kept in the backup folder.
+- It saves the `statusLine` it replaces where the installer does (readable only by you), so `cortado uninstall` can restore it. Running it again follows the same rule as a reinstall (see [Reinstalling and your earlier statusline](#reinstalling-and-your-earlier-statusline)). A `statusLine` that runs Cortado, on its own or in a longer command, is never saved as the one to restore. A copy of it is kept in the backup folder.
 - If `settings.json` is a symbolic link (to a dotfiles repository, say), the link stays and the file it leads to is updated. A link that leads to no regular file is refused.
 - Running it again when Claude Code already runs this copy changes nothing.
 - It refuses a `settings.json` that is not one JSON object (or not a regular file), says why, and changes nothing.
@@ -171,11 +171,12 @@ The first install saves the `statusLine` and any older `cortado` files it replac
 
 - Reinstalling over Cortado's own `statusLine` leaves that backup as it is. If there was nothing to save the first time, a reinstall saves nothing to restore.
 - If you have set a different `statusLine` since, reinstalling makes that the one to restore. The older backup stays in the folder as `snapshot.*/earlier-manifest.json`, and the installer prints its path.
-- If your `statusLine` runs Cortado as part of a longer command, the first backup stays the one to restore, and a copy of your line is kept in `snapshot.*/manifest.json`.
-- A reinstall writes a new `cortado/cortado.conf`. If you had edited that file or added others beside it, copies are kept in `snapshot.*/replaced-files/`. Settings in `cortado.conf` directly in your Claude config directory are not touched.
-- If the install fails or is interrupted before it changes `settings.json`, an existing backup stays as it was.
+- If your `statusLine` runs Cortado as part of a longer command, the first backup stays the one to restore.
+- Every reinstall replaces the whole `cortado/` directory, its `cortado.conf` included. It first copies that directory to `snapshot.*/cortado/` and your `statusLine` to `snapshot.*/manifest.json`, and the installer prints the path, so files you edited or added there are not lost. Settings in `cortado.conf` directly in your Claude config directory are not touched.
+- If the install fails before it changes `settings.json`, the backup stays as it was. If there was none, none is made.
+- Uninstalling asks before it deletes `.cortado-backup/`, and does not ask while the folder holds an earlier `statusLine` that it did not put back.
 
-Version 2.2.0 and older replaced the backup with Cortado's own `statusLine` on every reinstall. Your earlier line can't be recovered from such a backup, so uninstalling removes Cortado and tells you why nothing was restored.
+Version 2.2.0 and older replaced the backup with Cortado's own `statusLine` on every reinstall. Your earlier line can't be recovered from such a backup, so uninstalling removes Cortado and its `statusLine` and tells you why. It still puts back a `cortado.sh` of your own that the backup holds.
 
 ## Manual install
 

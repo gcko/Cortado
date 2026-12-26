@@ -391,24 +391,34 @@ new_user again .claude
 older_install
 run "$source_dir/install.sh" --defaults
 try_uninstall 'installed once'
-point=$(fingerprint "$cfg/.cortado-backup")
+# What the user changed in the installed copy: a shipped module, and new files.
+printf '%s\n' '# my edit' >> "$cfg/cortado/modules/git.sh"
+printf '%s\n' '# my module' > "$cfg/cortado/modules/mine.sh"
+printf '%s\n' '# my library' > "$cfg/cortado/lib/mine.sh"
+printf '%s\n' 'my notes' > "$cfg/cortado/notes"
+cp -R "$cfg/cortado" "$user/replaced" || exit 1
+first_snapshot=$(ls -d "$cfg"/.cortado-backup/snapshot.*)
+point=$(fingerprint "$cfg/.cortado-backup/manifest.json" "$first_snapshot")
 run "$source_dir/install.sh" --defaults
 assert_eq 'the second install exits 0' 0 "$status"
-assert_eq 'the second install leaves the backup exactly as it was' "$point" "$(fingerprint "$cfg/.cortado-backup")"
+assert_eq 'the second install leaves the restore point as it was' "$point" \
+    "$(fingerprint "$cfg/.cortado-backup/manifest.json" "$first_snapshot")"
+snapshot=$(find "$cfg/.cortado-backup" -name 'snapshot.*' ! -path "$first_snapshot")
+assert_empty 'the second install keeps every file of the copy it replaces' \
+    "$(diff -r "$user/replaced" "$snapshot/cortado" 2>&1)"
+assert_contains 'the second install says where that copy is' "is in ${snapshot:-nowhere}" "$out"
 assert_contains 'the second install says the earlier statusline is still saved' \
     "Your earlier statusline is still backed up." "$out"
 assert_not_contains 'the second install does not claim a new backup' "Your previous statusline was backed up" "$out"
 assert_not_contains 'the second install does not say it backs up this copy' "will be backed up" "$out"
 try_uninstall 'installed twice'
 run "$source_dir/install.sh" --minimal
-try_uninstall 'installed three times'
 printf '%s\n' "$NEW_VERSION" > "$user/latest"
 run "$home/.local/bin/cortado" update
 assert_eq 'cortado update after three installs updates the copy' "$NEW_VERSION" "$(version_of "$cfg/cortado")"
 try_uninstall 'after cortado update'
 run "$source_dir/install.sh" --update
 assert_eq '--update after three installs updates the source' "$NEW_VERSION" "$(version_of "$source_dir")"
-try_uninstall 'after --update'
 run "$source_dir/install.sh" --defaults
 assert_eq 'an install after the updates exits 0' 0 "$status"
 try_uninstall 'installed again after the updates'
@@ -462,12 +472,18 @@ run "$source_dir/install.sh" --defaults
 run "$source_dir/install.sh" --defaults
 assert_eq 'no earlier line: the reinstall exits 0' 0 "$status"
 assert_not_contains 'no earlier line: the reinstall claims no backup' "backed up" "$out"
-assert_eq 'no earlier line: the reinstall saves nothing' "cortado settings.json " "$(listing "$cfg")"
+assert_rc 'no earlier line: the reinstall makes no restore point' 1 test -e "$cfg/.cortado-backup/manifest.json"
+cp -pR "$home" "$user/home.kept" || exit 1
 uninstall_as ''
 assert_eq 'no earlier line: uninstall exits 0' 0 "$status"
 assert_not_contains 'no earlier line: uninstall offers no restore' "Options:" "$out"
 assert_settings_restored 'no earlier line'
-assert_eq 'no earlier line: uninstall leaves only settings.json' "settings.json " "$(listing "$cfg")"
+assert_eq 'no earlier line: uninstall keeps the copies unless told otherwise' "settings.json .cortado-backup " "$(listing "$cfg")"
+assert_contains 'no earlier line: uninstall says where the copies are' "$cfg/.cortado-backup" "$out"
+rm -rf "$home" && mv "$user/home.kept" "$home" || exit 1
+uninstall_as 'y\n'
+assert_settings_restored 'no earlier line, copies removed'
+assert_eq 'no earlier line: uninstall leaves only settings.json when told to' "settings.json " "$(listing "$cfg")"
 
 # ==============================================================================
 echo "=== a line of the user's own that calls Cortado ==="
@@ -480,7 +496,8 @@ run "$source_dir/install.sh" --defaults
 assert_contains 'a line that calls Cortado: it is still on disk after a reinstall' snapshot. \
     "$(grep -rl "timeout 5 $cfg/cortado/cortado.sh" "$cfg/.cortado-backup")"
 saved=$(grep -rl "timeout 5 $cfg/cortado/cortado.sh" "$cfg/.cortado-backup" | head -1)
-assert_contains 'a line that calls Cortado: the installer says where' "${saved:-nowhere}" "$out"
+saved="${saved%/manifest.json}"
+assert_contains 'a line that calls Cortado: the installer says where' "is in ${saved:-nowhere}" "$out"
 try_uninstall 'a line that calls Cortado'
 
 # ==============================================================================
@@ -499,6 +516,8 @@ if git -C "$REPO_ROOT" rev-parse -q --verify 'v2.2.0^{commit}' >/dev/null 2>&1; 
         [ "$had" = nothing ] ||
             printf '%s\n' '{"model": "opus", "statusLine": {"type": "command", "command": "MY-ORIGINAL"}}' > "$cfg/settings.json"
         run "$old_source/install.sh" --defaults
+        # A file the user added does not make that copy one of their own.
+        [ "$had" = a-line ] || : > "$cfg/cortado/README.md"
         run "$old_source/install.sh" --defaults
         assert_contains "overwritten ($had): v2.2.0 saved Cortado's own line" "$cfg/cortado/cortado.sh" \
             "$(jq -r .settings_statusline.command "$cfg/.cortado-backup/manifest.json")"

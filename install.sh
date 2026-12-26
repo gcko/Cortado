@@ -1091,25 +1091,11 @@ uninstall_beside_statusline() {
 offer_backup_removal() {
     local remove_backup
     echo ""
-    name_kept_backups
+    print_info "What earlier installs replaced is in $BACKUP_DIR"
     read -rp "Remove backup files? [y/N]: " remove_backup
     if [ "$remove_backup" = "y" ] || [ "$remove_backup" = "Y" ]; then
         rm -rf "$BACKUP_DIR" && print_success "Removed backup directory"
     fi
-}
-
-# Say that the backup folder holds more than the restore point: what later
-# installs replaced.
-name_kept_backups() {
-    local entry
-    for entry in "$BACKUP_DIR"/snapshot.*/*; do
-        case "$entry" in
-            */earlier-manifest.json|*/manifest.json|*/replaced-files)
-                print_info "Statuslines and files that installs replaced are in $BACKUP_DIR"
-                return
-                ;;
-        esac
-    done
 }
 
 do_uninstall() {
@@ -1149,15 +1135,10 @@ do_uninstall() {
                 [ -d "$CORTADO_DIR" ] && rm -rf "$CORTADO_DIR" && print_success "Removed Cortado directory"
                 [ -f "$CLAUDE_DIR/cortado.sh" ] && rm "$CLAUDE_DIR/cortado.sh" && print_success "Removed cortado.sh"
 
-                case "$kind:$overwritten" in
-                    other:*|mixed:*) uninstall_beside_statusline "$kind" ;;
-                    *:true)
-                        remove_cortado_statusline "$kind" "Removed statusLine from settings.json"
-                        print_info "Files that earlier installs replaced are in $BACKUP_DIR"
-                        offer_backup_removal
-                        ;;
+                case "$kind" in
+                    other|mixed) uninstall_beside_statusline "$kind" ;;
                     # A backup that still holds a statusLine not put back is kept.
-                    *) if restore_from_backup "$kind"; then offer_backup_removal; fi ;;
+                    *) if restore_from_backup "$kind" "$overwritten"; then offer_backup_removal; fi ;;
                 esac
                 ;;
             2)
@@ -1178,7 +1159,7 @@ do_uninstall() {
         [ -f "$CLAUDE_DIR/cortado.sh" ] && rm "$CLAUDE_DIR/cortado.sh" && print_success "Removed cortado.sh"
 
         remove_cortado_statusline "$kind" "Removed statusLine from settings.json"
-        name_kept_backups
+        [ ! -d "$BACKUP_DIR" ] || offer_backup_removal
     fi
 
     echo ""
@@ -1410,7 +1391,7 @@ do_install() (
         fi
         if [ "$backup_published" = true ] && [ "$runtime_committed" = false ] &&
             ! statusline_unpublish_backup "$pending_backup" "$BACKUP_DIR"; then
-            print_error "Could not put back the earlier backup manifest. It is in $pending_backup." >&2
+            print_error "Could not undo the new backup in $BACKUP_DIR. What it replaced is in $pending_backup." >&2
             pending_backup=""
         fi
         if [ -n "$runtime_stage" ]; then
@@ -1432,17 +1413,6 @@ do_install() (
         [ -z "$pending_backup" ] || rm -rf -- "$pending_backup"
         [ "$backup_dir_made" = false ] || rmdir -- "$BACKUP_DIR" 2>/dev/null
     }
-    # Start a folder for what this install replaces: pending_backup.
-    stage_backup() {
-        local made=false
-        [ -e "$BACKUP_DIR" ] || made=true
-        if ! mkdir -p "$BACKUP_DIR" || ! snapshot=$(mktemp -d "$BACKUP_DIR/snapshot.XXXXXX"); then
-            print_error "Could not stage a statusline backup in $BACKUP_DIR" >&2
-            return 1
-        fi
-        backup_dir_made="$made"
-        pending_backup="$snapshot"
-    }
     # Roll back first, then release the update lock taken for the swap. A second
     # signal must not stop that halfway.
     trap 'trap "" HUP INT TERM; cleanup_install; _update_unlock "$install_lock"' EXIT
@@ -1453,20 +1423,17 @@ do_install() (
     # What is there may have changed while the installer waited for answers.
     plan_backup
     if [ "$BACKUP_SAVES" = true ]; then
-        stage_backup || exit 1
+        local made=false
+        [ -e "$BACKUP_DIR" ] || made=true
+        if ! mkdir -p "$BACKUP_DIR" || ! snapshot=$(mktemp -d "$BACKUP_DIR/snapshot.XXXXXX"); then
+            print_error "Could not stage a statusline backup in $BACKUP_DIR" >&2
+            exit 1
+        fi
+        backup_dir_made="$made"
+        pending_backup="$snapshot"
         if ! backup_existing_statusline "$pending_backup"; then
             print_error "Could not prepare a statusline backup in $BACKUP_DIR" >&2
             exit 1
-        fi
-        # Publish the first restore point before replacing any runtime files. One
-        # that replaces another waits until just before settings.json is written.
-        if [ "$RESTORE_PLAN" = save ] && [ ! -e "$BACKUP_MANIFEST" ] && [ ! -L "$BACKUP_MANIFEST" ]; then
-            if ! mv -f "$pending_backup/manifest.json" "$BACKUP_DIR/"; then
-                print_error "Could not save backup manifest in $BACKUP_DIR" >&2
-                exit 1
-            fi
-            pending_backup=""
-            RESTORE_PLAN=saved
         fi
     fi
 
@@ -1572,13 +1539,14 @@ do_install() (
         print_error "The statusLine in settings.json changed during the install, so it was not backed up. Settings not modified. Run the installer again." >&2
         exit 1
     fi
-    local kept=0
-    keep_replaced_files "$staged_runtime" "$runtime_stage/replaced-files" || kept=$?
-    if [ "$kept" -eq 2 ] || { [ "$kept" -eq 0 ] && {
-        { [ -z "$pending_backup" ] && ! stage_backup; } ||
-            ! mv -- "$runtime_stage/replaced-files" "$pending_backup/"; }; }; then
-        print_error "Could not save the files you added to $CORTADO_DIR in $BACKUP_DIR" >&2
-        exit 1
+    # Publish the restore point before moving any of the files it lists. Until
+    # settings.json is written, a failure puts back the one it replaces, or none.
+    if [ "$RESTORE_PLAN" = save ]; then
+        backup_published=true
+        if ! statusline_publish_backup "$pending_backup" "$BACKUP_DIR"; then
+            print_error "Could not save backup manifest in $BACKUP_DIR" >&2
+            exit 1
+        fi
     fi
     if [ -d "$CORTADO_DIR" ] && ! mv -- "$CORTADO_DIR" "$runtime_stage/previous/"; then
         print_error "Could not move the previous runtime at $CORTADO_DIR" >&2
@@ -1594,15 +1562,6 @@ do_install() (
     # Update settings.json only after successful test and promotion.
     print_info "Applying configuration to settings.json..."
 
-    # From here until settings.json is written, the newer restore point is in
-    # place and the one it replaces can go back, so neither is ever the only copy.
-    if [ "$RESTORE_PLAN" = save ]; then
-        backup_published=true
-        if ! statusline_publish_backup "$pending_backup" "$BACKUP_DIR"; then
-            print_error "Could not save backup manifest in $BACKUP_DIR" >&2
-            exit 1
-        fi
-    fi
     statusline_settings_check "$CLAUDE_DIR" "$quoted_path" || settings_pending=true
     write_statusline_settings "$quoted_path" || exit 1
     runtime_committed=true
@@ -1617,11 +1576,8 @@ do_install() (
         if [ -e "$saved_in/earlier-manifest.json" ]; then
             print_info "The backup it replaces is kept in $saved_in/earlier-manifest.json"
         fi
-        if [ -e "$saved_in/manifest.json" ]; then
-            print_info "A copy of the statusline this replaced is in $saved_in/manifest.json"
-        fi
-        if [ -e "$saved_in/replaced-files" ]; then
-            print_info "Files that were changed or added in the replaced copy are in $saved_in/replaced-files"
+        if [ -e "$saved_in/manifest.json" ] || [ -d "$saved_in/cortado" ]; then
+            print_info "A copy of what this install replaced is in $saved_in"
         fi
     fi
 
@@ -1660,7 +1616,7 @@ do_install() (
 
     if backup_restores_something; then
         case "$RESTORE_PLAN" in
-            save|saved) echo -e "${GREEN}Your previous statusline was backed up.${NC}" ;;
+            save) echo -e "${GREEN}Your previous statusline was backed up.${NC}" ;;
             *) echo -e "${GREEN}Your earlier statusline is still backed up.${NC}" ;;
         esac
         printf 'To restore it, run: %b%s --uninstall%b\n' "$CYAN" "$0" "$NC"
