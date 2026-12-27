@@ -1068,7 +1068,9 @@ LINES
     my_wrapper "$HOME/bin/wrap.sh" "'$config_real/cortado/cortado.sh'"
     set_line '~/bin/wrap.sh'
     ln -s "$config_dir" "$HOME/linked config" || exit 1
-    (config_dir="$HOME/linked config"; uninstall_as '1\nn\n')
+    config_dir="$HOME/linked config"
+    uninstall_as '1\nn\n'
+    config_dir="$HOME/.claude"
     assert_eq 'a script that calls the installed copy by its physical path: the line from before it is back' old-command "$(line)"
     # The text is only searched: a mention in a comment counts as a call.
     start_from good
