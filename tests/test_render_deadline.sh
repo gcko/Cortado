@@ -701,6 +701,24 @@ os.waitpid(pid, 0)
 print(pid)' "$PROJECT_ROOT/cortado.sh")
 assert_eq 'a render that reads a terminal stays in the foreground' "$foreground" "$(cat "$config/group" 2>/dev/null)"
 
+echo '=== a message whose write is interrupted ==='
+# Bash 3.2 gives up a write when a child ends during it, keeps the text, and
+# prints it to whatever is stdout next. A full pipe holds the write up, two
+# children end meanwhile, and then a reader empties the pipe.
+mkdir "$TEST_BASE/record" || exit 1
+mkfifo "$TEST_BASE/record/pipe" || exit 1
+sed -n '/^cortado_record() {/,/^}/p' "$PROJECT_ROOT/cortado.sh" > "$TEST_BASE/record/function"
+printf '%s\n' '. "$1/function"' '_CORTADO_SUPERVISED=true' \
+    'exec 19<>"$1/pipe"' \
+    'perl -MFcntl -e '\''sysopen(P, $ARGV[0], O_WRONLY | O_NONBLOCK) or die; for my $n (4096, 1) { 1 while syswrite(P, "x" x $n) }'\'' "$1/pipe"' \
+    '(exec < "$1/pipe" 19>&-; sleep 1.5; exec cat) > "$1/received" &' 'reader=$!' \
+    'sleep 0.4 & sleep 0.8 &' \
+    'cortado_record L "the line"' 'echo printed' \
+    'exec 19>&-' 'wait "$reader"' > "$TEST_BASE/record/script"
+out=$(bounded_bash "$TEST_BASE/record/script" "$TEST_BASE/record" 2>/dev/null | tr '\0' '@')
+assert_eq 'an interrupted message is not printed' printed "$out"
+assert_eq 'an interrupted message arrives, once' '.Lthe line@' "$(tr -d x < "$TEST_BASE/record/received" | tr '\0' '@')"
+
 echo '=== commands are not supervised ==='
 new_case command '/bin/sh -c '\''ps -o pgid= -p $$ | tr -d " "'\'' > "$CLAUDE_CONFIG_DIR/group"'
 CORTADO_CONF_ALLOW_BASH=1 CLAUDE_CONFIG_DIR="$config" bounded_bash "$PROJECT_ROOT/cortado.sh" config --show > /dev/null 2>&1

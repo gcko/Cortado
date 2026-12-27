@@ -291,7 +291,13 @@ load_settings() {
 _CORTADO_SUPERVISED=false
 cortado_record() {
     [ "$_CORTADO_SUPERVISED" = true ] || return 0
-    { builtin printf '.%s%s\0' "$1" "$2" >&19; } 2>/dev/null
+    local i
+    # Bash 3.2 gives up a write when a child ends during it. It keeps the text,
+    # which the next output would print, so send the rest from here.
+    {
+        builtin printf '.%s%s\0' "$1" "$2" ||
+            for ((i = 0; i < 20; i++)); do ! builtin printf '%s' '' || break; done
+    } 2>/dev/null >&19
 }
 
 # Hand over the finished line, or print it when nothing supervises the render.
