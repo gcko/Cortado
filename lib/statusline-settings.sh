@@ -344,8 +344,8 @@ statusline_uses_copy() {
 # True when that statusLine runs a script of the user's own, outside
 # <config dir>/cortado, that calls the copy the installer put there: a longer
 # command around Cortado, kept in a file. Set REPLY to the script. Its text is only
-# searched, so a comment that names cortado/cortado.sh counts as a call, and so
-# does a path that starts with another variable. A full path elsewhere does not.
+# searched for the full path of that copy, so a comment that names it counts as a
+# call, and a relative path or one that starts with another variable does not.
 statusline_script_calls_copy() {
     [ -f "$1" ] && cortado_is_installed_copy "$3/cortado" || return 1
     statusline_kind "$1" "$2"
@@ -358,9 +358,9 @@ statusline_script_calls_copy() {
     # The first word may be a large program, so jq reads only a file with a match.
     # shellcheck disable=SC2016 # jq variables.
     [ -f "$REPLY" ] && grep -q 'cortado/cortado[.]sh' "$REPLY" 2>/dev/null &&
-        _statusline_test_paths "$3" 'reduce ($given, $dir) as $config (expanded;
-            split($config + "/cortado/cortado.sh" | plain) | join(" cortado/cortado.sh"))
-            | any(splits("[\\s;&|()<>=`]+"); test("\\A(?:/|[^/].*/)?cortado/cortado[.]sh(?![\\w.-])"))' "$REPLY" -Rs
+        _statusline_test_paths "$3" 'expanded as $text
+            | any($given, $dir; (. + "/cortado/cortado.sh" | plain) as $path | $text | split($path) as $parts
+                | any(range(1; $parts | length); ($parts[. - 1][-1:] + " " + $parts[.][:1]) | test("\\A[^\\w.)}-]? [^\\w.-]?\\z")))' "$REPLY" -Rs
 }
 
 # statusline_restores_dir <JSON file> <key> <config dir> <dir>
@@ -457,7 +457,8 @@ statusline_restore_plan() {
     if [ "$STATUSLINE_KIND" = unreadable ]; then
         # A line this could not classify, in a file it can read, is someone's own.
         ! jq -e '.statusLine != null' "$settings" >/dev/null 2>&1 || STATUSLINE_KIND=other
-    elif statusline_script_calls_copy "$settings" statusLine "$dir"; then
+    elif statusline_script_calls_copy "$settings" statusLine "$dir" && ! [ "$REPLY" -ef "$dir/cortado.sh" ]; then
+        # Installing removes <config dir>/cortado.sh, so only a restore point keeps that one.
         STATUSLINE_KIND=mixed
     fi
     if statusline_backup_readable "$manifest" && ! statusline_backup_overwritten "$manifest" "$dir"; then

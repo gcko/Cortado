@@ -1059,9 +1059,8 @@ if section_is own; then
 bin/wrap.sh@~/bin/wrap.sh@~/.claude/cortado/cortado.sh
 bin/wrap.sh@bash "$HOME/bin/wrap.sh" --x 2>/dev/null@"$HOME/.claude/cortado/cortado.sh" --y
 it's mine/wrap.sh@"$HOME/it's mine/wrap.sh" | head -1@"${CLAUDE_CONFIG_DIR:-$HOME/.claude}"/cortado/cortado.sh
-.claude/wrap.sh@~/.claude/wrap.sh@"$(dirname "$0")/cortado/cortado.sh"
-bin/wrap.sh@/bin/sh ~/bin/wrap.sh@d=~/.claude; "$d/cortado/cortado.sh"
-mine/cortado.sh@~/mine/cortado.sh@cd ~/.claude; bash cortado/cortado.sh
+.claude/wrap.sh@/bin/sh ~/.claude/wrap.sh@c=~/.claude//cortado/cortado.sh; "$c"
+mine/cortado.sh@~/mine/cortado.sh@bash ~/.claude/cortado/cortado.sh | head -1
 LINES
     # The physical path of a linked config directory is the same copy.
     start_from good
@@ -1072,6 +1071,29 @@ LINES
     uninstall_as '1\nn\n'
     config_dir="$HOME/.claude"
     assert_eq 'a script that calls the installed copy by its physical path: the line from before it is back' old-command "$(line)"
+    # Only the full path counts. Any other way to write it could be another copy,
+    # so the line is kept.
+    for words in '"$(dirname "$0")/cortado/cortado.sh"' 'd=~/.claude; "$d/cortado/cortado.sh"' \
+        'cd ~/.claude; bash cortado/cortado.sh'; do
+        start_from good
+        my_wrapper "$config_dir/wrap.sh" "$words"
+        set_line '~/.claude/wrap.sh'
+        uninstall_as '1\nn\n'
+        assert_eq "a script that calls the installed copy as '$words' is kept" '~/.claude/wrap.sh' "$(line)"
+    done
+    # Installing removes ~/.claude/cortado.sh, so a wrapper there is one to restore.
+    for again in 1 2; do
+        start_from good
+        my_wrapper "$config_dir/cortado.sh" '~/.claude/cortado/cortado.sh'
+        cp -p "$config_dir/cortado.sh" "$TEST_BASE/my-wrapper" || exit 1
+        set_line '~/.claude/cortado.sh'
+        install_minimal "$config_dir"
+        [ "$again" = 1 ] || install_minimal "$config_dir"
+        uninstall_as '1\ny\n'
+        assert_eq "my own cortado.sh around Cortado, reinstalled $again: its line is back" '~/.claude/cortado.sh' "$(line)"
+        assert_rc "my own cortado.sh around Cortado, reinstalled $again: the script is back" 0 \
+            cmp -s "$TEST_BASE/my-wrapper" "$config_dir/cortado.sh"
+    done
     # The text is only searched: a mention in a comment counts as a call.
     start_from good
     my_script "$HOME/bin/comment.sh" 'MY-COMMENT # not ~/.claude/cortado/cortado.sh'
@@ -1154,11 +1176,31 @@ LINES
     assert_eq 'a script that calls Cortado and no first backup: its line is in the backup folder' '~/bin/wrap.sh' "$(kept_lines)"
     # A script that works without the installed copy is one to restore.
     for words in '~/src/cortado/cortado.sh' '"$HOME/src/cortado/cortado.sh"' '~/work/.claude/cortado/cortado.sh' \
-        '~/.claude/cortado/cortado.sh.bak' '~/.claude/mycortado/cortado.sh'; do
+        '~/.claude/cortado/cortado.sh.bak' '~/.claude/mycortado/cortado.sh' '"$HOME/My Projects/cortado/cortado.sh"' \
+        's=$HOME/src; "$s/cortado/cortado.sh"' '"/backup$HOME/.claude/cortado/cortado.sh"'; do
         start_from good
         my_wrapper "$HOME/bin/other.sh" "$words 2>/dev/null"
+        set_line '~/bin/other.sh'
+        uninstall_as '1\nn\n'
+        assert_eq "a script that calls $words: uninstall keeps its line" '~/bin/other.sh' "$(line)"
+        start_from good
         my_line "a script that calls $words" '~/bin/other.sh'
     done
+    # A space in the home directory changes none of that.
+    # after_uninstall_in <home> <line>: print the line that uninstalling leaves there.
+    after_uninstall_in() {
+        local HOME="$1" config_dir="$1/.claude" settings="$1/.claude/settings.json"
+        mkdir -p "$config_dir" && printf '%s\n' "$old_settings" > "$settings" && install_minimal "$config_dir" || exit 1
+        my_wrapper "$HOME/bin/clone.sh" '~/src/cortado/cortado.sh'
+        my_wrapper "$HOME/bin/wrap.sh" '"$HOME/.claude/cortado/cortado.sh"'
+        set_line "$2"
+        uninstall_as '1\nn\n'
+        line
+    }
+    assert_eq 'a space in HOME: a script that calls a clone is kept' '~/bin/clone.sh' \
+        "$(after_uninstall_in "$TEST_BASE/Jane Doe" '~/bin/clone.sh')"
+    assert_eq 'a space in HOME: a script that calls the installed copy is not' old-command \
+        "$(after_uninstall_in "$TEST_BASE/John Doe" '~/bin/wrap.sh')"
     # So is one in a cortado/ that the installer did not make, or that returns.
     start_from good
     mkdir "$config_dir/cortado/tests" || exit 1
