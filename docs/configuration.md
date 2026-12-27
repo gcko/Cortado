@@ -72,7 +72,7 @@ Cortado skips any other kind of line, such as `$(...)`, backticks, `$HOME`, `$'.
 
 Earlier versions sourced `cortado.conf` as Bash. A config that runs commands or expands variables now has those lines skipped. Run `cortado config --migrate --dry-run` to list them, then rewrite each as a plain `KEY="value"`.
 
-If you still need the old behaviour, start Claude Code with `CORTADO_CONF_ALLOW_BASH=1` in its environment. Cortado then sources your user config as Bash, after the same permission check. Only the environment can turn this on, never a config file, and it never applies to the packaged or project configs. This opt-in is deprecated and will be removed in 3.0.0. While it is on, the debug log and `cortado config --show` say so.
+If you still need the old behaviour, start Claude Code with `CORTADO_CONF_ALLOW_BASH=1` in its environment. Cortado then sources your user config as Bash, after the same permission check. Only the environment can turn this on, never a config file, and it never applies to the packaged or project configs. A redirection in such a config (`exec > >(filter)`, for example) no longer reaches the statusline, which another process prints, and Cortado uses file descriptors 17 to 19 itself. This opt-in is deprecated and will be removed in 3.0.0. While it is on, the debug log and `cortado config --show` say so.
 
 ### A custom config directory
 
@@ -268,6 +268,7 @@ RIGHT_SIDE_RESERVE=20          # Space kept for Claude Code's right-side display
 # Advanced
 CACHE_MAX_AGE=60               # Default cache lifetime in seconds for cache_get()
 DEBUG_MODE="false"             # Log module errors to $CLAUDE_CONFIG_DIR/cortado.log
+RENDER_TIMEOUT=6               # Seconds before a stuck statusline prints what it has (1 to 60)
 ```
 
 Each module's own settings (icons, thresholds, formats, and cache lifetimes such as `GIT_CACHE_TTL`, `RATE_CACHE_TTL`, `WEATHER_CACHE_TTL`, `VERSION_SHOW_DURATION` and `UPDATE_CHECK_INTERVAL`) are documented in the shipped `cortado.conf`.
