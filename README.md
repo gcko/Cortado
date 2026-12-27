@@ -5,7 +5,7 @@
 Cortado is a statusline for [Claude Code](https://docs.anthropic.com/en/docs/claude-code). It shows context usage, rate limits, session cost, git status and more on one line, and you choose which modules appear and in what order.
 
 ![Cortado](https://img.shields.io/badge/Cortado-Claude_Code-D97757?style=for-the-badge&logo=anthropic&logoColor=white)
-![Version](https://img.shields.io/badge/Version-2.2.0-green?style=for-the-badge)
+![Version](https://img.shields.io/badge/Version-2.3.0-green?style=for-the-badge)
 ![Shell Script](https://img.shields.io/badge/Shell_Script-Bash-4EAA25?style=for-the-badge&logo=gnu-bash&logoColor=white)
 ![License](https://img.shields.io/badge/License-Apache_2.0-blue?style=for-the-badge)
 
@@ -44,12 +44,13 @@ Without git, download `get-cortado.sh` from the [latest release](https://github.
 
 [Installing and updating](docs/install.md) covers every installer option, updates, manual installation and the full requirements.
 
-## What's New in v2.2.0 🆕
+## What's New in v2.3.0 🆕
 
-- Install with Homebrew: `brew install gcko/tap/cortado`, then `cortado setup`.
-- Install without git or Homebrew: download `get-cortado.sh` from the release, read it, and run it. It checks the release's checksum first.
-- On Homebrew, the update notice says `brew upgrade cortado`.
-- Updating now creates the `cortado` command if you don't have it yet.
+- When a module hangs, the statusline prints the readings it has and says what was stuck, instead of going blank. `RENDER_TIMEOUT` sets the limit.
+- The `minimal`, `vibrant` and `nerd` themes each have their own look. If you already use one, your line will change.
+- With `USE_ICONS="false"` or the `monochrome` theme, Cortado's own text is plain ASCII, apart from the progress bar.
+- Each render starts far fewer processes.
+- Reinstalling keeps the statusline that uninstall restores, and uninstall keeps one that belongs to another tool.
 
 The [changelog](CHANGELOG.md) has the full list, including the earlier Cortado releases and the Barista releases before them.
 
@@ -203,6 +204,6 @@ Cortado includes code from Barista, which is MIT-licensed. The upstream copyrigh
 
 <div align="center">
 
-*Cortado v2.2.0 - Because your Claude Code deserves a great statusline.*
+*Cortado v2.3.0 - Because your Claude Code deserves a great statusline.*
 
 </div>
