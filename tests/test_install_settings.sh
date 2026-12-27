@@ -1094,6 +1094,15 @@ LINES
         assert_rc "my own cortado.sh around Cortado, reinstalled $again: the script is back" 0 \
             cmp -s "$TEST_BASE/my-wrapper" "$config_dir/cortado.sh"
     done
+    # Setup removes nothing, so the script stays without being the one to restore.
+    start_from good
+    my_wrapper "$config_dir/cortado.sh" '~/.claude/cortado/cortado.sh'
+    set_line '~/.claude/cortado.sh'
+    assert_rc 'my own cortado.sh around Cortado, then setup: it works' 0 \
+        env HOME="$HOME" CLAUDE_CONFIG_DIR="$config_dir" /bin/bash "$config_dir/cortado/cortado.sh" setup
+    uninstall_as '1\nn\n'
+    assert_eq 'my own cortado.sh around Cortado, then setup: the line from before it is back' old-command "$(line)"
+    assert_rc 'my own cortado.sh around Cortado, then setup: the script stays' 0 test -f "$config_dir/cortado.sh"
     # The text is only searched: a mention in a comment counts as a call.
     start_from good
     my_script "$HOME/bin/comment.sh" 'MY-COMMENT # not ~/.claude/cortado/cortado.sh'

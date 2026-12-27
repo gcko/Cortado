@@ -457,8 +457,9 @@ statusline_restore_plan() {
     if [ "$STATUSLINE_KIND" = unreadable ]; then
         # A line this could not classify, in a file it can read, is someone's own.
         ! jq -e '.statusLine != null' "$settings" >/dev/null 2>&1 || STATUSLINE_KIND=other
-    elif statusline_script_calls_copy "$settings" statusLine "$dir" && ! [ "$REPLY" -ef "$dir/cortado.sh" ]; then
-        # Installing removes <config dir>/cortado.sh, so only a restore point keeps that one.
+    elif statusline_script_calls_copy "$settings" statusLine "$dir" &&
+        { [ "$older_files" = false ] || ! [ "$REPLY" -ef "$dir/cortado.sh" ]; }; then
+        # Installing removes <config dir>/cortado.sh, so only a restore point keeps that one. Setup does not.
         STATUSLINE_KIND=mixed
     fi
     if statusline_backup_readable "$manifest" && ! statusline_backup_overwritten "$manifest" "$dir"; then
