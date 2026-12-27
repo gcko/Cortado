@@ -103,36 +103,42 @@ explain_backup_plan() {
 }
 
 # backup_existing_statusline <snapshot>: copy the statusLine and the files that
-# installing replaces into <snapshot>. Its manifest.json lists the ones a restore
-# puts back, which a copy of Cortado the installer made is not.
+# installing replaces into <snapshot> (statusline_snapshot), and say which of
+# them a restore puts back.
 backup_existing_statusline() {
-    local snapshot="$1"
+    local item
     print_info "Backing up existing statusline configuration..."
+    statusline_snapshot "$SETTINGS_FILE" "$CLAUDE_DIR" "$1" true || return 1
+    jq -r '(.settings_statusline | values | "statusLine config from settings.json"), .files[].original' "$1/manifest.json" |
+        while IFS= read -r item; do print_success "Backed up $item"; done
+}
 
-    local timestamp=$(date +%Y%m%d_%H%M%S) manifest status=0
-    manifest=$(statusline_backup_manifest "$SETTINGS_FILE" "$timestamp") || status=$?
-    case "$status" in
-        0) print_success "Backed up statusLine config from settings.json" ;;
-        1) ;;
-        *) return 1 ;;
-    esac
-
-    local backup_modular="$snapshot/cortado"
-    if [ -d "$CORTADO_DIR" ]; then
-        cp -r "$CORTADO_DIR" "$backup_modular" || return 1
+# uninstall_kind <overwritten>: set REPLY to the kind of the current statusLine
+# (statusline_kind), or to script when it is a script of the user's own that calls
+# the installed copy, and the backup holds a line from before it to put back.
+uninstall_kind() {
+    if [ "$1" = false ] && statusline_backup_readable "$BACKUP_MANIFEST" &&
+        jq -es '.[0].settings_statusline != null and .[0].settings_statusline != .[1].statusLine' \
+            "$BACKUP_MANIFEST" "$SETTINGS_FILE" >/dev/null 2>&1 &&
+        statusline_script_calls_copy "$SETTINGS_FILE" statusLine "$CLAUDE_DIR"; then
+        REPLY=script
+    else
+        statusline_kind "$SETTINGS_FILE"
     fi
-    if statusline_restores_dir "$SETTINGS_FILE" statusLine "$CLAUDE_DIR" "$CORTADO_DIR"; then
-        manifest=$(printf '%s\n' "$manifest" | jq --arg path "$backup_modular" --arg orig "$CORTADO_DIR" \
-            '.files += [{"original": $orig, "backup": $path, "type": "directory"}]' 2>/dev/null) || return 1
-        print_success "Backed up Cortado directory"
-    fi
+}
 
-    if [ -f "$CLAUDE_DIR/cortado.sh" ]; then
-        manifest=$(statusline_save_script "$manifest" "$CLAUDE_DIR" "$snapshot") || return 1
-        print_success "Backed up single-file cortado.sh"
-    fi
-
-    printf '%s\n' "$manifest" > "$snapshot/manifest.json"
+# Print the user's own scripts that call the installed copy, whose statusLine is
+# the current one or was replaced since the backup was made, by a reinstall that
+# kept it. Ask while that copy is there.
+scripts_around_copy() {
+    local saved
+    {
+        ! statusline_script_calls_copy "$SETTINGS_FILE" statusLine "$CLAUDE_DIR" || printf '%s\n' "$REPLY"
+        for saved in "$BACKUP_DIR"/snapshot.*/manifest.json; do
+            [ "$saved" -nt "$BACKUP_MANIFEST" ] || continue
+            ! statusline_script_calls_copy "$saved" settings_statusline "$CLAUDE_DIR" || printf '%s\n' "$REPLY"
+        done
+    } | sort -u
 }
 
 # restore_from_backup <kind> <overwritten>: put back the files and the statusLine
@@ -171,6 +177,9 @@ restore_from_backup() {
                 ! statusline_restores_dir "$BACKUP_MANIFEST" settings_statusline "$CLAUDE_DIR" "$backup"; then
                 # Releases up to 2.2.0 saved the copy they replaced.
                 print_info "Did not put back a copy of Cortado. It is in $backup"
+            elif [ "$type" = "directory" ] && [ -e "$original" ]; then
+                # `cortado setup` saved it and replaced nothing, so this one is newer.
+                print_info "Left $original as it is. The one saved earlier is in $backup"
             elif [ "$type" = "directory" ]; then
                 rm -rf "$original" 2>/dev/null
                 cp -r "$backup" "$original" && print_success "Restored: $original"
@@ -214,7 +223,7 @@ restore_saved_statusline() {
     elif statusline_settings_restore "$CLAUDE_DIR" "$2" >/dev/null; then
         print_success "Restored statusLine config in settings.json"
         statusline_kind "$BACKUP_MANIFEST" settings_statusline
-        if [ "$REPLY" = mixed ] && ! _statusline_is_own_script; then
+        if [ "$REPLY" = mixed ]; then
             statusline_keep_reason mixed
             print_warning "Check the restored statusLine: $REPLY"
         fi

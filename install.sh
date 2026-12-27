@@ -1052,7 +1052,7 @@ validate_config() {
 # UNINSTALL
 # =============================================================================
 # show_uninstall_options <kind> <overwritten>: the choices when there is a
-# backup, saying what each does to a current statusLine of that kind.
+# backup, saying what each does to a current statusLine of that kind (uninstall_kind).
 # <overwritten> is true when the backup holds nothing to restore.
 show_uninstall_options() {
     local restore="Restore previous statusline from backup"
@@ -1066,6 +1066,10 @@ show_uninstall_options() {
             statusline_keep_reason "$1"
             printf 'Your current statusline will be kept: %s.\n\n' "$REPLY"
             restore="Remove Cortado and keep your current statusline (nothing is restored over it)"
+            remove="Just remove Cortado and keep your current statusline (no restore)"
+            ;;
+        script)
+            printf 'Your current statusline is a script of yours that calls Cortado. The script itself stays.\n\n'
             remove="Just remove Cortado and keep your current statusline (no restore)"
             ;;
     esac
@@ -1092,7 +1096,7 @@ uninstall_beside_statusline() {
 # is the user's, as after an uninstall that restored it.
 remove_installed_files() {
     remove_cortado_command
-    if cortado_is_script "$CORTADO_DIR/cortado.sh"; then
+    if cortado_is_dir "$CORTADO_DIR"; then
         rm -rf "$CORTADO_DIR" && print_success "Removed Cortado directory"
     elif [ -d "$CORTADO_DIR" ]; then
         print_info "Left $CORTADO_DIR as it is: it does not hold Cortado"
@@ -1106,7 +1110,7 @@ offer_backup_removal() {
     local remove_backup
     echo ""
     if ls -d "$BACKUP_DIR"/snapshot.* >/dev/null 2>&1; then
-        print_info "What earlier installs replaced, with any older statusLine, is in $BACKUP_DIR"
+        print_info "What installing replaced, with any older statusLine, is in $BACKUP_DIR"
     fi
     read -rp "Remove backup files? [y/N]: " remove_backup
     if [ "$remove_backup" = "y" ] || [ "$remove_backup" = "Y" ]; then
@@ -1121,12 +1125,12 @@ do_uninstall() {
 
     # What happens to the current statusLine is decided here, once, before the
     # cortado command it may name is removed.
-    local kind overwritten=false
-    statusline_kind "$SETTINGS_FILE"
-    kind="$REPLY"
+    local kind overwritten=false scripts script
     if statusline_backup_overwritten "$BACKUP_MANIFEST" "$CLAUDE_DIR"; then
         overwritten=true
     fi
+    uninstall_kind "$overwritten"
+    kind="$REPLY"
 
     if [ -f "$BACKUP_MANIFEST" ]; then
         if [ "$overwritten" = true ]; then
@@ -1142,17 +1146,27 @@ do_uninstall() {
         # decision into keeping it: a line the menu said stays, stays.
         case "$kind" in
             other|mixed) ;;
-            *) statusline_kind "$SETTINGS_FILE"; kind="$REPLY" ;;
+            *) uninstall_kind "$overwritten"; kind="$REPLY" ;;
         esac
 
         case $choice in
             1)
+                scripts=$(scripts_around_copy)
                 remove_installed_files
 
                 case "$kind" in
                     other|mixed) uninstall_beside_statusline "$kind" ;;
                     # A backup that still holds a statusLine not put back is kept.
-                    *) if restore_from_backup "$kind" "$overwritten"; then offer_backup_removal; fi ;;
+                    *)
+                        [ "$kind" != script ] || kind=cortado
+                        if restore_from_backup "$kind" "$overwritten"; then
+                            while IFS= read -r script; do
+                                [ ! -f "$script" ] ||
+                                    print_info "Your script $script calls Cortado, so its statusLine was not kept. The script is unchanged."
+                            done <<< "$scripts"
+                            offer_backup_removal
+                        fi
+                        ;;
                 esac
                 ;;
             2)

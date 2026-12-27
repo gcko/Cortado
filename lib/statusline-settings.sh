@@ -159,14 +159,15 @@ statusline_settings_remove() {
 #   cortado     Cortado and nothing else, so uninstall may replace or remove it
 #   mixed       calls Cortado among other things, or looks like it (an option's
 #               value, as in --theme cortado, does not)
-#   other       does not name Cortado
+#   other       does not name Cortado, or runs a cortado.sh of someone's own
 #   unreadable  the file is not one readable JSON object
 # Cortado writes one word, the path of its cortado.sh, so cortado is that word
 # in any quoting, or the cortado command, with bash or sh before it at most.
 # Someone wrote anything longer, and uninstall keeps it. The command is only
 # read, never run. The cortado command is known by the link it is, so ask
-# before removing that link. _STATUSLINE_WORD is that word without its quotes
-# and backslashes; for mixed, the first word that names a cortado.sh.
+# before removing that link. _STATUSLINE_WORD is that word as the shell reads
+# it, without following ~ or variables: for mixed, the first one that names a
+# cortado.sh; for other, the first one.
 statusline_kind() {
     local kind
     REPLY=none
@@ -176,20 +177,24 @@ statusline_kind() {
     # shellcheck disable=SC2016 # jq variables, and shell text to match.
     kind=$(jq -rs --arg key "${2:-statusLine}" '
         def word: "(?:\u0027[^\u0027]*\u0027|\"(?:\\\\.|[^\"\\\\`$]|[$](?![(]))*\"|\\\\.|[^\\s\u0027\"\\\\;&|()<>`#=$]|[$](?![(]))+";
+        def unquoted: [scan("\u0027[^\u0027]*\u0027|\"(?:\\\\.|[^\"\\\\])*\"|\\\\.|[^\u0027\"\\\\]+")
+            | if startswith("\u0027") then .[1:-1]
+              elif startswith("\"") then .[1:-1] | gsub("\\\\(?<c>[\"\\\\$`])"; .c)
+              else ltrimstr("\\") end] | add // "";
+        def shell: "\\A\\s*(?:(?:/[a-z/]*/)?(?:bash|sh)[ \\t]+)?";
         def before: "(?:\\A|[\\s\u0027\"`;&|()<>=]|";
         if length != 1 or (.[0] | type) != "object" then "unreadable"
         elif .[0][$key] == null then "none"
         else (.[0][$key] | if type == "object" then .command else null end) as $command
             | if ($command | type) != "string" then "other"
-              else ([$command | capture("\\A\\s*(?:(?:/[a-z/]*/)?(?:bash|sh)[ \\t]+)?(?<word>" + word + ")\\s*\\z").word
-                        | gsub("[\u0027\"\\\\]"; "")] | first // "") as $only
+              else ([$command | capture(shell + "(?<word>" + word + ")\\s*\\z").word | unquoted] | first // "") as $only
                 | ($only | split("/") | last) as $name
                 | if $name == "cortado.sh" then "cortado:" + $only
                   elif $name == "cortado" then "link:" + $only
                   elif $command | gsub("--[\\w-]+[= ][\u0027\"]?cortado(?![\\w./-])"; "")
                     | test(before + "/)cortado[.]sh(?![\\w.-])|" + before + "bin/)cortado(?![\\w./-])") then
-                    "mixed:" + ([$command | scan(word) | gsub("[\u0027\"\\\\]"; "") | select(endswith("/cortado.sh"))] | first // "")
-                  else "other" end
+                    "mixed:" + ([$command | scan(word) | unquoted | select(endswith("/cortado.sh"))] | first // "")
+                  else "other:" + ([$command | capture(shell + "(?<word>" + word + ")").word | unquoted] | first // "") end
               end
         end
     ' "$1" 2>/dev/null) || kind=unreadable
@@ -202,10 +207,13 @@ statusline_kind() {
                 kind=other
             fi
             ;;
-        mixed:*)
+        mixed:*|other:*)
             _STATUSLINE_WORD="${kind#*:}"
-            kind=mixed
+            kind="${kind%%:*}"
             ;;
+    esac
+    case "$kind" in
+        cortado|mixed) ! _statusline_is_own_script || kind=other ;;
     esac
     REPLY="${kind:-unreadable}"
 }
@@ -265,10 +273,9 @@ statusline_runs_copy() {
     return 1
 }
 
-# Print a path as statusline_kind reads one, without quotes and backslashes, and
-# with single slashes, so that two spellings of it compare equal.
+# Print a path with single slashes, so that two spellings of it compare equal.
 _statusline_plain_path() {
-    printf '%s' "$1" | tr -d "\\\\'\"" | tr -s /
+    printf '%s' "$1" | tr -s /
 }
 
 # statusline_runs_installed_copy <JSON file> <key> <config dir>
@@ -282,15 +289,23 @@ statusline_runs_installed_copy() {
 }
 
 # cortado_is_script <file>: true when it is Cortado's cortado.sh, of any release,
-# and not a script of someone's own with that name.
+# and not a script of someone's own with that name. One that was cut off still
+# has the header.
 cortado_is_script() {
-    [ -f "$1" ] && grep -q 'lib/config-tui[.]sh' "$1" 2>/dev/null
+    [ -f "$1" ] && grep -q -e 'lib/config-tui[.]sh' -e '^# Cortado - Serving' "$1" 2>/dev/null
 }
 
-# True when the cortado.sh that statusline_kind just read is someone's own.
+# True when the cortado.sh in _STATUSLINE_WORD is someone's own. An empty one,
+# which shows nothing, is what is left of a copy.
 _statusline_is_own_script() {
     _statusline_word_path "$_STATUSLINE_WORD"
-    [ -f "$REPLY" ] && ! cortado_is_script "$REPLY"
+    [ -f "$REPLY" ] && [ -s "$REPLY" ] && ! cortado_is_script "$REPLY"
+}
+
+# cortado_is_dir <dir>: true when it holds Cortado, also when its cortado.sh is
+# empty or gone.
+cortado_is_dir() {
+    cortado_is_script "$1/cortado.sh" || { [ ! -s "$1/cortado.sh" ] && [ -f "$1/lib/config-tui.sh" ]; }
 }
 
 # cortado_is_installed_copy <dir>
@@ -298,21 +313,54 @@ _statusline_is_own_script() {
 # clone or release (which has the tests the installer leaves out), was put there
 # by hand.
 cortado_is_installed_copy() {
-    [ ! -L "$1" ] && [ ! -e "$1/tests" ] && cortado_is_script "$1/cortado.sh"
+    [ ! -L "$1" ] && [ ! -e "$1/tests" ] && cortado_is_dir "$1"
+}
+
+# _statusline_test_paths <config dir> <jq test> <file> [jq option]...
+# Run a test that can use expanded: text without quotes and backslashes, where the
+# home and config directories are followed, as in $given and $dir, two paths of
+# <config dir>.
+_statusline_test_paths() {
+    local given="$1" test="$2" dir
+    dir=$(CDPATH='' cd -P -- "$1" 2>/dev/null && pwd) || dir="$1"
+    shift 2
+    # shellcheck disable=SC2016 # jq variables, and shell text to match.
+    jq -e --arg home "${HOME:-}" --arg given "$given" --arg dir "$dir" '
+        def plain: gsub("[\u0027\"\\\\]"; "") | gsub("/+"; "/");
+        def expanded: gsub("(?<![\\w./-])~(?=/)|[$]HOME|[$][{]HOME[}]"; $home)
+            | gsub("[$]CLAUDE_CONFIG_DIR|[$][{]CLAUDE_CONFIG_DIR[^}]*[}]"; $given) | plain;
+        '"$test" "$@" >/dev/null 2>&1
 }
 
 # statusline_uses_copy <JSON file> <key> <config dir>
 # True when that command names a path in <config dir>/cortado, anywhere in it.
 statusline_uses_copy() {
-    local dir
-    dir=$(CDPATH='' cd -P -- "$3" 2>/dev/null && pwd) || dir="$3"
-    # shellcheck disable=SC2016 # jq variables, and shell text to match.
-    jq -e --arg key "$2" --arg home "${HOME:-}" --arg given "$3" --arg dir "$dir" '
-        def plain: gsub("[\u0027\"\\\\]"; "") | gsub("/+"; "/");
-        (.[$key].command? // "" | gsub("(?<![\\w./-])~(?=/)|[$]HOME|[$][{]HOME[}]"; $home)
-            | gsub("[$]CLAUDE_CONFIG_DIR|[$][{]CLAUDE_CONFIG_DIR[^}]*[}]"; $given) | plain) as $command
-        | any($given, $dir; (. + "/cortado/" | plain) as $path | $command | contains($path))
-    ' "$1" >/dev/null 2>&1
+    # shellcheck disable=SC2016 # jq variables.
+    _statusline_test_paths "$3" '(.[$key].command? // "" | expanded) as $command
+        | any($given, $dir; (. + "/cortado/" | plain) as $path | $command | contains($path))' "$1" --arg key "$2"
+}
+
+# statusline_script_calls_copy <JSON file> <key> <config dir>
+# True when that statusLine runs a script of the user's own, outside
+# <config dir>/cortado, that calls the copy the installer put there: a longer
+# command around Cortado, kept in a file. Set REPLY to the script. Its text is only
+# searched, so a comment that names cortado/cortado.sh counts as a call, and so
+# does a path that starts with another variable. A full path elsewhere does not.
+statusline_script_calls_copy() {
+    [ -f "$1" ] && cortado_is_installed_copy "$3/cortado" || return 1
+    statusline_kind "$1" "$2"
+    if [ "$REPLY" != other ] || statusline_uses_copy "$1" "$2" "$3"; then return 1; fi
+    _statusline_word_path "$_STATUSLINE_WORD"
+    case "$REPLY" in
+        /*) ;;
+        *) return 1 ;;
+    esac
+    # The first word may be a large program, so jq reads only a file with a match.
+    # shellcheck disable=SC2016 # jq variables.
+    [ -f "$REPLY" ] && grep -q 'cortado/cortado[.]sh' "$REPLY" 2>/dev/null &&
+        _statusline_test_paths "$3" 'reduce ($given, $dir) as $config (expanded;
+            split($config + "/cortado/cortado.sh" | plain) | join(" cortado/cortado.sh"))
+            | any(splits("[\\s;&|()<>=`]+"); test("\\A(?:/|[^/].*/)?cortado/cortado[.]sh(?![\\w.-])"))' "$REPLY" -Rs
 }
 
 # statusline_restores_dir <JSON file> <key> <config dir> <dir>
@@ -320,7 +368,11 @@ statusline_uses_copy() {
 # one the installer did not make, or one where the line runs a file of the user's.
 statusline_restores_dir() {
     [ -d "$4" ] || return 1
-    cortado_is_installed_copy "$4" || return 0
+    ! cortado_is_installed_copy "$4" || _statusline_runs_file_in_copy "$1" "$2" "$3"
+}
+
+# True when that statusLine runs a file of the user's in <config dir>/cortado.
+_statusline_runs_file_in_copy() {
     [ -f "$1" ] && statusline_kind "$1" "$2" && [ "$REPLY" = other ] && statusline_uses_copy "$1" "$2" "$3"
 }
 
@@ -328,6 +380,7 @@ statusline_restores_dir() {
 statusline_keep_reason() {
     case "$1" in
         mixed) REPLY="it mentions Cortado and may stop working without it" ;;
+        script) REPLY="its script calls Cortado and may stop working without it" ;;
         unreadable) REPLY="the file could not be read" ;;
         *) REPLY="it does not run Cortado directly" ;;
     esac
@@ -386,7 +439,8 @@ statusline_overwritten_note() {
 #   save  what is there now is the statusline to restore, in place of any other
 #   keep  the restore point stays as it is; without one, there is still none
 # A restore point that a reinstall overwrote with Cortado counts as none.
-# STATUSLINE_KIND is the kind of the current line (statusline_kind), and
+# STATUSLINE_KIND is the kind of the current line (statusline_kind; mixed also
+# for a script of the user's own around the installed copy), and
 # STATUSLINE_SAVED is true when that line needs no copy: the restore point holds
 # it, or it is Cortado's with nothing added.
 statusline_restore_plan() {
@@ -403,8 +457,8 @@ statusline_restore_plan() {
     if [ "$STATUSLINE_KIND" = unreadable ]; then
         # A line this could not classify, in a file it can read, is someone's own.
         ! jq -e '.statusLine != null' "$settings" >/dev/null 2>&1 || STATUSLINE_KIND=other
-    elif _statusline_is_own_script; then
-        STATUSLINE_KIND=other
+    elif statusline_script_calls_copy "$settings" statusLine "$dir"; then
+        STATUSLINE_KIND=mixed
     fi
     if statusline_backup_readable "$manifest" && ! statusline_backup_overwritten "$manifest" "$dir"; then
         good=true
@@ -481,15 +535,35 @@ statusline_backup_manifest() {
     return 1
 }
 
-# statusline_save_script <manifest JSON> <config dir> <snapshot>
-# Print the manifest. When there is a single-file cortado.sh in <config dir>,
-# which the installer removes, copy it to <snapshot> and list it.
-statusline_save_script() {
-    [ -f "$2/cortado.sh" ] || { printf '%s\n' "$1"; return; }
-    cp "$2/cortado.sh" "$3/cortado.sh" || return 1
-    # shellcheck disable=SC2016 # $orig and $path are jq variables.
-    printf '%s\n' "$1" | jq --arg path "$3/cortado.sh" --arg orig "$2/cortado.sh" \
-        '.files += [{"original": $orig, "backup": $path, "type": "file"}]' 2>/dev/null
+# statusline_snapshot <settings_file> <config dir> <snapshot> <replaces>
+# Copy the statusLine and the user's files that installing or a restore touches
+# into <snapshot>, whose manifest.json lists the ones a restore puts back.
+# <replaces> is true for the installer, which replaces cortado/: it copies that
+# also when a restore leaves it out. Setup copies it only for a line that runs a
+# file in it, so that a later install does not leave that line dead.
+statusline_snapshot() {
+    local dir="$2/cortado" copies="$4" types="" manifest status=0
+    manifest=$(statusline_backup_manifest "$1" "$(date +%Y%m%d_%H%M%S)") || status=$?
+    [ "$status" -le 1 ] || return 1
+    if [ "$4" = true ]; then
+        ! statusline_restores_dir "$1" statusLine "$2" "$dir" || types=directory
+    elif _statusline_runs_file_in_copy "$1" statusLine "$2"; then
+        copies=true
+        types=directory
+    fi
+    if [ ! -d "$dir" ]; then
+        types=""
+    elif [ "$copies" = true ]; then
+        cp -r "$dir" "$3/cortado" || return 1
+    fi
+    if [ -f "$dir.sh" ]; then
+        cp "$dir.sh" "$3/cortado.sh" || return 1
+        types="$types file"
+    fi
+    # shellcheck disable=SC2016 # jq variables.
+    (umask 077; printf '%s\n' "$manifest" | jq --arg types "$types" --arg original "$dir" --arg backup "$3/cortado" '
+        .files = [$types | split(" ")[] | select(. != "") | {directory: "", file: ".sh"}[.] as $end
+            | {original: ($original + $end), backup: ($backup + $end), type: .}]' > "$3/manifest.json" 2>/dev/null)
 }
 
 # statusline_settings_check <dir> <command>
@@ -577,7 +651,7 @@ _cortado_self_path() {
 
 # `cortado setup`: point Claude Code's statusLine at this copy.
 cortado_setup_main() {
-    local self stable command dir settings backup_dir snapshot="" manifest status=0 message plan published=false
+    local self stable command dir settings backup_dir snapshot="" status=0 message plan published=false
     if [ "$#" -gt 0 ]; then
         printf 'Usage: cortado setup\n' >&2
         return 2
@@ -633,16 +707,9 @@ cortado_setup_main() {
         cortado|mixed) plan=keep ;;
     esac
     if [ "$plan" = save ] || { [ "$STATUSLINE_KIND" != none ] && [ "$STATUSLINE_SAVED" = false ]; }; then
-        status=0
-        manifest=$(statusline_backup_manifest "$settings" "$(date +%Y%m%d_%H%M%S)") || status=$?
-        if [ "$status" -ne 0 ]; then
-            printf 'cortado setup: could not back up the current statusLine. Nothing was changed.\n' >&2
-            return 1
-        fi
         if ! (umask 077; mkdir -p -- "$backup_dir") 2>/dev/null ||
             ! snapshot=$(umask 077; mktemp -d "$backup_dir/snapshot.XXXXXX" 2>/dev/null) ||
-            ! manifest=$(statusline_save_script "$manifest" "$dir" "$snapshot") ||
-            ! (umask 077; printf '%s\n' "$manifest" > "$snapshot/manifest.json") ||
+            ! statusline_snapshot "$settings" "$dir" "$snapshot" false ||
             ! { [ "$plan" != save ] || statusline_publish_backup "$snapshot" "$backup_dir" 2>/dev/null; }; then
             [ -z "$snapshot" ] || rm -rf -- "$snapshot"
             printf 'cortado setup: could not back up the current statusLine in %s. Nothing was changed.\n' "$backup_dir" >&2

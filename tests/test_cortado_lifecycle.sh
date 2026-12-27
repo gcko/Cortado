@@ -842,6 +842,31 @@ $(quoted "$root/linked bin/cortado")
 $root/missing/cortado
 touch $canary
 LINES
+# The word is read as the shell reads it, so that the file it names is found.
+word_of() {
+    jq -n --arg c "$1" '{statusLine:{type:"command",command:$c}}' > "$root/kind.json"
+    # shellcheck disable=SC2016
+    HOME="$home" PATH="$BASE_PATH" /bin/bash -c \
+        '. "$1"; statusline_kind "$2"; printf "%s" "$_STATUSLINE_WORD"' _ "$REPO_ROOT/lib/statusline-settings.sh" "$root/kind.json" 2>&1
+}
+while IFS= read -r line; do
+    assert_eq "the word in $line" "$(eval "printf %s $line")" "$(word_of "$line")"
+    assert_eq "the word in a longer line, timeout 5 $line" "$(eval "printf %s $line")" "$(word_of "timeout 5 $line")"
+done <<'LINES'
+/plain/cortado.sh
+'/it'\''s here/cortado.sh'
+"/it's here/cortado.sh"
+/it\'s\ here/cortado.sh
+/"it's"' 'here/cortado.sh
+"/say \"hi\"/cortado.sh"
+'/say "hi"/cortado.sh'
+"/a\\b/cortado.sh"
+'/a\b/cortado.sh'
+"/a\b/cortado.sh"
+/a\\b/cortado.sh
+"/a\$b\`c/cortado.sh"
+LINES
+
 assert_eq 'two lines are two commands' mixed "$(kind_of $'bash\n/x/cortado.sh')"
 assert_rc 'reading a command never runs it' 1 test -e "$canary"
 assert_eq 'a cortado found on PATH that is another program is not Cortado' other \
@@ -1322,6 +1347,59 @@ assert_eq 'setup that cannot copy my cortado.sh leaves the line' "$first" "$(sta
 assert_empty 'setup that cannot copy my cortado.sh leaves nothing behind' "$(leftovers)"
 chmod 600 "$cfg/cortado.sh"
 
+# The same for a script kept in cortado/, which an install replaces: setup copies
+# the directory. What the user changes there afterwards stays.
+for script in mine cortado; do
+    for then in uninstall install edit; do
+        new_case
+        mkdir -p "$cfg/cortado" && printf '#!/bin/sh\necho MY-SCRIPT\n' > "$cfg/cortado/$script.sh" &&
+            printf 'notes\n' > "$cfg/cortado/notes" && chmod +x "$cfg/cortado/$script.sh" || exit 1
+        jq -n --arg c "$(quoted "$cfg/cortado/$script.sh")" '{statusLine: {type: "command", command: $c}}' > "$settings"
+        cp "$settings" "$root/settings.before" || exit 1
+        what="setup over my own cortado/$script.sh, then $then"
+        run "$REPO_ROOT/cortado.sh" setup
+        assert_eq "$what: setup exits 0" 0 "$status"
+        want=MY-SCRIPT
+        case "$then" in
+            install) install_sandbox ;;
+            edit) want=MY-EDIT; printf '#!/bin/sh\necho MY-EDIT\n' > "$cfg/cortado/$script.sh" ;;
+        esac
+        restore
+        assert_eq "$what: my line is back" "$(jq -cS . "$root/settings.before")" "$(jq -cS . "$settings")"
+        assert_eq "$what: it works" "$want" "$(sh -c "$(jq -r .statusLine.command "$settings")" 2>&1 < /dev/null)"
+        assert_file_contains "$what: the rest of the directory is there" notes "$cfg/cortado/notes"
+        assert_rc "$what: Cortado is gone" 1 test -e "$cfg/cortado/lib"
+    done
+done
+# The installed copy's own setup, over a script added to that copy.
+new_case
+mkdir -p "$cfg" && printf '{"statusLine":%s}\n' "$first" > "$settings" || exit 1
+install_sandbox
+printf '#!/bin/sh\necho MY-ADDED\n' > "$runtime/mine.sh" && chmod +x "$runtime/mine.sh" || exit 1
+added=$(jq -nc --arg c "$(quoted "$runtime/mine.sh")" '{command: $c, type: "command"}')
+printf '{"statusLine":%s}\n' "$added" > "$settings"
+run "$runtime/cortado.sh" setup
+restore '1\nn\n'
+assert_eq "the installed copy's setup over a script added to it: that line is back" "$added" "$(statusline "$settings")"
+assert_eq "the installed copy's setup over a script added to it: it works" MY-ADDED \
+    "$(sh -c "$(jq -r .statusLine.command "$settings")" 2>&1 < /dev/null)"
+# Setup replaces no files, so it copies none that the line does not run.
+new_case
+mkdir -p "$cfg/cortado" && printf 'mine\n' > "$cfg/cortado/notes" && printf '{"statusLine":%s}\n' "$first" > "$settings" || exit 1
+run "$REPO_ROOT/cortado.sh" setup
+assert_eq 'setup saves no directory that the line does not use' '[]' "$(jq -c .files "$manifest")"
+assert_empty 'setup copies no directory that the line does not use' "$(find "$cfg/.cortado-backup" -name notes)"
+new_case
+mkdir -p "$cfg/cortado" && printf 'mine\n' | tee "$cfg/cortado/mine.sh" > "$cfg/cortado/secret" && chmod 000 "$cfg/cortado/secret" || exit 1
+printf '{"statusLine":%s}\n' "$(jq -nc --arg c "$(quoted "$cfg/cortado/mine.sh")" '{command: $c, type: "command"}')" > "$settings"
+cp "$settings" "$root/settings.before" || exit 1
+run "$REPO_ROOT/cortado.sh" setup
+chmod 600 "$cfg/cortado/secret"
+assert_eq 'setup that cannot copy my cortado/ fails' 1 "$status"
+assert_contains 'setup that cannot copy my cortado/ says so' 'Nothing was changed' "$out"
+assert_rc 'setup that cannot copy my cortado/ leaves the line' 0 cmp -s "$root/settings.before" "$settings"
+assert_empty 'setup that cannot copy my cortado/ leaves nothing behind' "$(leftovers)"
+
 # The installed copy's own cortado uninstall follows the same rule.
 new_case
 mkdir -p "$cfg" && printf '{"statusLine":%s}\n' "$first" > "$settings"
@@ -1373,6 +1451,34 @@ assert_eq 'Homebrew uninstall restores over its own cortado command' "$first" "$
 run "$brew/bin/cortado" uninstall
 assert_eq 'a second Homebrew uninstall leaves the restored line' "$first" "$(statusline "$settings")"
 assert_not_contains 'a second Homebrew uninstall does not say it was not put back' 'was not put back' "$out"
+# The user's own script named cortado.sh, set as the line since installing, is
+# theirs: uninstall leaves the line and the file, however often it runs.
+# shellcheck disable=SC2016,SC2088 # Command text, not to be expanded here.
+for from in source homebrew no-backup; do
+    for command in '~/bin/cortado.sh' 'bash "$HOME/bin/cortado.sh" --x'; do
+        case "$from" in
+            homebrew) brew_case "$first" ;;
+            *) backed_up_case '{}' ;;
+        esac
+        [ "$from" != no-backup ] || mv "$cfg/.cortado-backup" "$root/moved" || exit 1
+        mkdir "$home/bin" && printf '#!/bin/sh\necho MY-SCRIPT\n' > "$home/bin/cortado.sh" && chmod +x "$home/bin/cortado.sh" || exit 1
+        jq -n --arg c "$command" '{statusLine: {type: "command", command: $c}}' > "$settings"
+        cp "$settings" "$root/settings.before" || exit 1
+        for time in first second; do
+            what="$command, the $time uninstall ($from)"
+            case "$from" in
+                homebrew) run "$brew/bin/cortado" uninstall ;;
+                source) restore '1\n' ;;
+                no-backup) restore '' ;;
+            esac
+            assert_eq "$what exits 0" 0 "$status"
+            assert_rc "$what: my line stays" 0 cmp -s "$root/settings.before" "$settings"
+            assert_file_contains "$what: my script stays" MY-SCRIPT "$home/bin/cortado.sh"
+            assert_contains "$what says why" "Left statusLine" "$out"
+            assert_contains "$what gives the reason" "$NOT_DIRECTLY" "$out"
+        done
+    done
+done
 # A backup that a reinstall overwrote with the installed copy's line, or that
 # holds this Homebrew copy's own, brings no Cortado back.
 brew_case null

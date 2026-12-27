@@ -219,13 +219,11 @@ case "$1 ${2:-} ${3:-}" in
             exit 1
         fi
         ;;
-    '--arg path '*)
-        case "$INSTALLER_TEST_FAULT:$3" in
-            backup-modular-json:*/snapshot.*/cortado|backup-single-json:*/snapshot.*/cortado.sh)
-                "$FAULT_REAL_JQ" "$@"
-                exit 1
-                ;;
-        esac
+    '--arg types '*)
+        if [ "$INSTALLER_TEST_FAULT" = backup-manifest ]; then
+            "$FAULT_REAL_JQ" "$@"
+            exit 1
+        fi
         ;;
 esac
 exec "$FAULT_REAL_JQ" "$@"
@@ -376,12 +374,6 @@ case "$INSTALLER_TEST_FAULT" in
             case "${1:-}:$PWD" in -P:*/fault-physical-path) return 1 ;; esac
         }
         ;;
-    backup-manifest)
-        printf() {
-            builtin printf "$@" || return
-            case "${2:-}" in *'"type": "file"'*) return 1 ;; esac
-        }
-        ;;
     probe-config)
         printf() {
             builtin printf "$@" || return
@@ -520,8 +512,8 @@ if section_is invalid; then
 fi
 
 if section_is backup; then
-    for backup_fault in backup-mkdir backup-temp backup-statusline backup-modular backup-modular-json \
-        backup-single backup-single-json backup-manifest backup-publish backup-publish-directory; do
+    for backup_fault in backup-mkdir backup-temp backup-statusline backup-modular \
+        backup-single backup-manifest backup-publish backup-publish-directory; do
         config_dir="$TEST_BASE/$backup_fault"
         mkdir -p "$config_dir/cortado" || exit 1
         printf '%s\n' 'original modular payload' > "$config_dir/cortado/original" || exit 1
@@ -862,6 +854,7 @@ if section_is plan || section_is own; then
     snapshots() { find "$config_dir/.cortado-backup" -name 'snapshot.*' 2>/dev/null; }
 fi
 
+# shellcheck disable=SC1003,SC2016,SC2088 # Command text, not to be expanded here.
 if section_is own; then
     # Scripts of the user's own that are named, or kept, as Cortado's are.
     my_script() { mkdir -p "${1%/*}" && printf '#!/bin/sh\necho %s\n' "$2" > "$1" && chmod +x "$1" || exit 1; }
@@ -986,6 +979,208 @@ if section_is own; then
         done
     done
 
+    # A path with an apostrophe, in every way the shell takes it.
+    my_script "$HOME/it's mine/cortado.sh" MY-APOSTROPHE
+    for line in "'$HOME/it'\''s mine/cortado.sh'" '"$HOME/it'"'"'s mine/cortado.sh"' '~/it\'"'"'s\ mine/cortado.sh' \
+        '~/"it'"'"'s mine"/cortado.sh --compact'; do
+        start_from good
+        my_line "my own script as $line" "$line"
+        # Set after the install, it is the current line that uninstall keeps.
+        start_from good
+        set_line "$line"
+        uninstall_as '1\n'
+        assert_eq "$line set since the install stays" "$line" "$(line)"
+        assert_rc "$line set since the install: Cortado is gone" 1 test -e "$config_dir/cortado"
+    done
+
+    # A damaged copy is still Cortado: no uninstall puts it back, or leaves it.
+    damage() {
+        case "$2" in
+            missing) rm "$1/cortado.sh" ;;
+            empty) : > "$1/cortado.sh" ;;
+            cut) sed -n 1,200p "$REPO_ROOT/cortado.sh" > "$1/cortado.sh" ;;
+        esac || exit 1
+    }
+    for shape in missing empty cut; do
+        for backup in good none; do
+            for again in no yes; do
+                start_from "$backup"
+                damage "$config_dir/cortado" "$shape"
+                [ "$again" = no ] || install_minimal "$config_dir"
+                uninstall_as '1\ny\n'
+                what="a copy with cortado.sh $shape, backup $backup, reinstalled: $again"
+                assert_rc "$what: Cortado is gone" 1 test -e "$config_dir/cortado"
+                assert_eq "$what: the line" "$([ "$backup" = none ] || echo old-command)" "$(line)"
+                assert_not_contains "$what: uninstall says nothing else" 'it does not hold Cortado' "$(cat "$TEST_BASE/uninstall.log")"
+            done
+        done
+        # As 2.2.0 saved one.
+        start_from overwritten
+        damage "$config_dir/$old_snapshot" "$shape"
+        uninstall_as '1\ny\n'
+        assert_rc "a saved copy with cortado.sh $shape is not put back" 1 test -e "$config_dir/cortado"
+        assert_empty "a saved copy with cortado.sh $shape: the line is removed" "$(line)"
+    done
+    # A script of the user's own is not a damaged copy, wherever it is.
+    for with in '' lib; do
+        rm -rf "$config_dir" || exit 1
+        my_script "$config_dir/cortado/cortado.sh" MY-OWN
+        [ -z "$with" ] || { mkdir "$config_dir/cortado/lib" && : > "$config_dir/cortado/lib/config-tui.sh" || exit 1; }
+        uninstall_as ''
+        assert_file_contains "my own cortado/cortado.sh${with:+ beside lib/} is left alone" MY-OWN "$config_dir/cortado/cortado.sh"
+    done
+    for shape in missing empty; do
+        rm -rf "$config_dir" && mkdir -p "$config_dir/cortado/lib" && : > "$config_dir/cortado/lib/mine.sh" || exit 1
+        [ "$shape" = missing ] || : > "$config_dir/cortado/cortado.sh"
+        uninstall_as ''
+        assert_rc "a directory of my own with cortado.sh $shape is left alone" 0 test -e "$config_dir/cortado/lib/mine.sh"
+    done
+
+    # A script of the user's own that calls the installed copy goes dead with it,
+    # so uninstall puts back the line from before that script.
+    # my_wrapper <path> <words that run Cortado>
+    my_wrapper() { mkdir -p "${1%/*}" && printf '#!/bin/bash\necho "MY-WRAP $(%s)"\n' "$2" > "$1" && chmod +x "$1" || exit 1; }
+    calls_copy="calls Cortado, so its statusLine"
+    while IFS=@ read -r script line words <&3; do
+        for again in no yes; do
+            start_from good
+            my_wrapper "$HOME/$script" "$words"
+            cp -p "$HOME/$script" "$TEST_BASE/my-wrapper" || exit 1
+            set_line "$line"
+            [ "$again" = no ] || install_minimal "$config_dir"
+            uninstall_as '1\nn\n'
+            what="$line around '$words', reinstalled: $again"
+            assert_eq "$what: the line from before it is back" old-command "$(line)"
+            assert_rc "$what: Cortado is gone" 1 test -e "$config_dir/cortado"
+            assert_rc "$what: the script is unchanged" 0 cmp -s "$TEST_BASE/my-wrapper" "$HOME/$script"
+            assert_file_contains "$what: uninstall says so" "Your script $HOME/$script $calls_copy" "$TEST_BASE/uninstall.log"
+        done
+    done 3<<'LINES'
+bin/wrap.sh@~/bin/wrap.sh@~/.claude/cortado/cortado.sh
+bin/wrap.sh@bash "$HOME/bin/wrap.sh" --x 2>/dev/null@"$HOME/.claude/cortado/cortado.sh" --y
+it's mine/wrap.sh@"$HOME/it's mine/wrap.sh" | head -1@"${CLAUDE_CONFIG_DIR:-$HOME/.claude}"/cortado/cortado.sh
+.claude/wrap.sh@~/.claude/wrap.sh@"$(dirname "$0")/cortado/cortado.sh"
+bin/wrap.sh@/bin/sh ~/bin/wrap.sh@d=~/.claude; "$d/cortado/cortado.sh"
+mine/cortado.sh@~/mine/cortado.sh@cd ~/.claude; bash cortado/cortado.sh
+LINES
+    # The physical path of a linked config directory is the same copy.
+    start_from good
+    my_wrapper "$HOME/bin/wrap.sh" "'$config_real/cortado/cortado.sh'"
+    set_line '~/bin/wrap.sh'
+    ln -s "$config_dir" "$HOME/linked config" || exit 1
+    (config_dir="$HOME/linked config"; uninstall_as '1\nn\n')
+    assert_eq 'a script that calls the installed copy by its physical path: the line from before it is back' old-command "$(line)"
+    # The text is only searched: a mention in a comment counts as a call.
+    start_from good
+    my_script "$HOME/bin/comment.sh" 'MY-COMMENT # not ~/.claude/cortado/cortado.sh'
+    set_line '~/bin/comment.sh'
+    uninstall_as '1\nn\n'
+    assert_eq 'a script that only mentions the installed copy counts as one that calls it' old-command "$(line)"
+    # Only that choice, with an earlier line to put back, replaces the script's.
+    my_wrapper "$HOME/bin/wrap.sh" '~/.claude/cortado/cortado.sh'
+    for case in option-2 no-backup overwritten no-line same-line; do
+        wrapper='~/bin/wrap.sh'
+        answers='1\nn\n'
+        start_from good
+        set_line "$wrapper"
+        case "$case" in
+            option-2) answers='2\n' ;;
+            overwritten) start_from overwritten; set_line "$wrapper" ;;
+            no-backup) rm -r "$config_dir/.cortado-backup" || exit 1; answers='' ;;
+            no-line | same-line)
+                jq --arg c "$wrapper" --arg case "$case" '.settings_statusline =
+                    if $case == "no-line" then null else {type: "command", command: $c} end' "$manifest" > "$TEST_BASE/new.json" &&
+                    mv "$TEST_BASE/new.json" "$manifest" || exit 1 ;;
+        esac
+        uninstall_as "$answers"
+        assert_eq "a script that calls Cortado, $case: its line is kept" "$wrapper" "$(line)"
+        assert_not_contains "a script that calls Cortado, $case: uninstall claims no restore" "$calls_copy" "$(cat "$TEST_BASE/uninstall.log")"
+        assert_not_contains "a script that calls Cortado, $case: nor does the menu offer one over it" \
+            '1) Restore' "$([ "$case" = option-2 ] || cat "$TEST_BASE/uninstall.log")"
+        [ "$case" = option-2 ] || continue
+        assert_file_contains 'the menu says option 2 keeps the script as the statusLine' \
+            '2) Just remove Cortado and keep your current statusline (no restore)' "$TEST_BASE/uninstall.log"
+        assert_file_contains 'option 2 says the script may stop working' \
+            'its script calls Cortado and may stop working without it' "$TEST_BASE/uninstall.log"
+    done
+    # A line set after the script is what is restored, whatever the script calls.
+    start_from good
+    set_line '~/bin/wrap.sh'
+    install_minimal "$config_dir"
+    set_line 'echo newest'
+    install_minimal "$config_dir"
+    uninstall_as '1\nn\n'
+    assert_eq 'a line set after the script is the one restored' 'echo newest' "$(line)"
+    assert_not_contains 'a line set after the script: uninstall does not bring up the script' "$calls_copy" \
+        "$(cat "$TEST_BASE/uninstall.log")"
+    # Replaced by two reinstalls, it is named once.
+    start_from good
+    for again in 1 2; do
+        set_line '~/bin/wrap.sh'
+        install_minimal "$config_dir"
+    done
+    uninstall_as '1\nn\n'
+    assert_eq 'a script that two reinstalls replaced is named once' 1 "$(grep -c "$calls_copy" "$TEST_BASE/uninstall.log")"
+    # A link into cortado/ goes dead, so nothing is said to be still there.
+    start_from good
+    my_wrapper "$config_dir/cortado/wrap.sh" '~/.claude/cortado/cortado.sh'
+    ln -s "$config_dir/cortado/wrap.sh" "$HOME/bin/linked.sh" || exit 1
+    set_line '~/bin/linked.sh'
+    uninstall_as '1\nn\n'
+    assert_eq 'a link to a script in cortado/: the line from before it is back' old-command "$(line)"
+    assert_not_contains 'a link to a script in cortado/ is not called unchanged' "$calls_copy" "$(cat "$TEST_BASE/uninstall.log")"
+    # Nor is a clone's cortado.sh a script of the user's own, whatever it says.
+    mkdir -p "$HOME/src/clone" && { cat "$REPO_ROOT/cortado.sh"; echo '# ~/.claude/cortado/cortado.sh'; } > "$HOME/src/clone/cortado.sh" || exit 1
+    start_from good
+    set_line 'timeout 5 ~/src/clone/cortado.sh'
+    uninstall_as '1\nn\n'
+    assert_eq 'a longer line around a clone is kept' 'timeout 5 ~/src/clone/cortado.sh' "$(line)"
+    start_from none
+    set_line '~/src/clone/cortado.sh'
+    install_minimal "$config_dir"
+    assert_eq 'a line that runs a clone is saved' '~/src/clone/cortado.sh' "$(restore_point)"
+    # A name without a path is not the file of that name that happens to be here.
+    start_from good
+    set_line 'wrap.sh --x'
+    (cd "$HOME/bin" && uninstall_as '1\nn\n')
+    assert_eq 'a command found on PATH is not a script in the current directory' 'wrap.sh --x' "$(line)"
+    # With no line from before it, a reinstall leaves nothing to restore.
+    start_from none
+    set_line '~/bin/wrap.sh'
+    install_minimal "$config_dir"
+    assert_rc 'a script that calls Cortado and no first backup: no restore point' 1 test -e "$manifest"
+    assert_eq 'a script that calls Cortado and no first backup: its line is in the backup folder' '~/bin/wrap.sh' "$(kept_lines)"
+    # A script that works without the installed copy is one to restore.
+    for words in '~/src/cortado/cortado.sh' '"$HOME/src/cortado/cortado.sh"' '~/work/.claude/cortado/cortado.sh' \
+        '~/.claude/cortado/cortado.sh.bak' '~/.claude/mycortado/cortado.sh'; do
+        start_from good
+        my_wrapper "$HOME/bin/other.sh" "$words 2>/dev/null"
+        my_line "a script that calls $words" '~/bin/other.sh'
+    done
+    # So is one in a cortado/ that the installer did not make, or that returns.
+    start_from good
+    mkdir "$config_dir/cortado/tests" || exit 1
+    set_line '~/bin/wrap.sh'
+    install_minimal "$config_dir"
+    assert_eq 'a script that calls a clone in place becomes the one to restore' '~/bin/wrap.sh' "$(restore_point)"
+    start_from good
+    my_wrapper "$config_dir/cortado/wrap.sh" '~/.claude/cortado/cortado.sh'
+    set_line '~/.claude/cortado/wrap.sh'
+    install_minimal "$config_dir"
+    uninstall_as '1\nn\n'
+    assert_eq 'a script in cortado/ that calls Cortado comes back with it' '~/.claude/cortado/wrap.sh' "$(line)"
+    assert_match 'a script in cortado/ that calls Cortado works' '^MY-WRAP .+' "$(shows)"
+    # A FIFO is no script, nor a saved line, and reading it would wait forever.
+    start_from good
+    mkdir "$config_dir/.cortado-backup/snapshot.x" || exit 1
+    mkfifo "$HOME/bin/fifo.sh" "$config_dir/.cortado-backup/snapshot.x/manifest.json" || exit 1
+    set_line '~/bin/fifo.sh'
+    printf '1\n' | CACHE_DIR="$config_dir/cortado-cache" CLAUDE_CONFIG_DIR="$config_dir" perl -e 'alarm 60; exec @ARGV' /bin/bash "$REPO_ROOT/install.sh" \
+        --uninstall --no-color --no-emoji > "$TEST_BASE/uninstall.log" 2>&1
+    assert_eq 'uninstall with a FIFO as the script exits 0' 0 "$?"
+    : <> "$HOME/bin/fifo.sh"
+    : <> "$config_dir/.cortado-backup/snapshot.x/manifest.json"
+
     # Uninstalling again deletes nothing the first one put back.
     for answers in '1\ny\n' '2\n'; do
         rm -rf "$config_dir" && mkdir -p "$config_dir/cortado" && printf '{}\n' > "$settings" || exit 1
@@ -1017,12 +1212,12 @@ if section_is own; then
     start_from good
     uninstall_as '1\nn\n'
     assert_file_contains 'one install and a restore' 'Restored statusLine config' "$TEST_BASE/uninstall.log"
-    assert_not_contains 'one install and a restore: there is nothing else to name' 'What earlier installs replaced' \
+    assert_not_contains 'one install and a restore: there is nothing else to name' 'What installing replaced' \
         "$(cat "$TEST_BASE/uninstall.log")"
     start_from good
     install_minimal "$config_dir"
     uninstall_as '1\nn\n'
-    assert_file_contains 'after a reinstall uninstall names the folder with what it replaced' 'What earlier installs replaced' \
+    assert_file_contains 'after a reinstall uninstall names the folder with what it replaced' 'What installing replaced' \
         "$TEST_BASE/uninstall.log"
 fi
 
