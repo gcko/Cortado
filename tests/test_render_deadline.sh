@@ -701,6 +701,30 @@ os.waitpid(pid, 0)
 print(pid)' "$PROJECT_ROOT/cortado.sh")
 assert_eq 'a render that reads a terminal stays in the foreground' "$foreground" "$(cat "$config/group" 2>/dev/null)"
 
+echo '=== a message whose write is interrupted ==='
+# Bash 3.2 gives up a write when a child ends during it, drops what it had not
+# formatted yet, and prints what it had to whatever is stdout next. A full pipe
+# holds the write up, two children end meanwhile, and then a reader empties it.
+sed -n '/^send_part() {/,/^}/p; /^send_whole() {/,/^}/p; /^print_line() {/,/^}/p; /^cortado_record() {/,/^}/p' "$PROJECT_ROOT/cortado.sh" > "$TEST_BASE/record.function"
+printf '%s\n' '. "$1.function"' '_CORTADO_SUPERVISED=true' \
+    'mkdir "$1" && mkfifo "$1/pipe" && exec 19<>"$1/pipe" || exit 1' \
+    'perl -MFcntl -e '\''sysopen(P, $ARGV[0], O_WRONLY | O_NONBLOCK) or die; for my $n (4096, 1) { 1 while syswrite(P, "x" x $n) }'\'' "$1/pipe"' \
+    '(exec < "$1/pipe" 19>&-; sleep 1.5; exec cat) > "$1/received" &' 'reader=$!' \
+    'sleep 0.4 & sleep 0.8 &' \
+    'if [ "$3" = line ]; then print_line "$2" >&19; else cortado_record L "$2"; fi' 'echo printed' \
+    'exec 19>&-' 'wait "$reader"' > "$TEST_BASE/record.script"
+long=$(perl -e 'print "\xf0\x9f\x93\x81 a reading | " x 250, "\xff\xfe", "b" x 199')
+for text in 'the line' "$long" "-$long"; do
+    for kind in record line; do
+        rm -rf "$TEST_BASE/record"
+        out=$(bounded_bash "$TEST_BASE/record.script" "$TEST_BASE/record" "$text" "$kind" 2>/dev/null | LC_ALL=C tr '\0' '@')
+        assert_eq "an interrupted $kind of ${#text} characters: nothing is printed late" printed "$out"
+        if [ "$kind" = line ]; then printf '%s\n' "$text"; else printf '.L%s\0' "$text"; fi > "$TEST_BASE/record.sent"
+        assert_rc "an interrupted $kind of ${#text} characters arrives whole, once" 0 \
+            cmp -s "$TEST_BASE/record.sent" <(LC_ALL=C tr -d x < "$TEST_BASE/record/received")
+    done
+done
+
 echo '=== commands are not supervised ==='
 new_case command '/bin/sh -c '\''ps -o pgid= -p $$ | tr -d " "'\'' > "$CLAUDE_CONFIG_DIR/group"'
 CORTADO_CONF_ALLOW_BASH=1 CLAUDE_CONFIG_DIR="$config" bounded_bash "$PROJECT_ROOT/cortado.sh" config --show > /dev/null 2>&1

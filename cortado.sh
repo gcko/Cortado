@@ -285,13 +285,43 @@ load_settings() {
 # RECORDS FOR THE SUPERVISOR
 # =============================================================================
 
+# send_part <format> <text> - printf, finished if it is interrupted. Bash 3.2
+# gives up a write when a child ends during it. It keeps up to 1024 bytes, which
+# the next output would print, so send those from here, and drops the rest, so
+# the text must be short: 200 characters are at most 800 bytes.
+send_part() {
+    local i
+    builtin printf "$1" "$2" ||
+        for ((i = 0; i < 20; i++)); do ! builtin printf '%s' '' || break; done
+}
+
+# send_whole <text> <end> - send text of any length in such parts, then <end>, a
+# printf escape.
+send_whole() {
+    local rest="$1"
+    while [ "${#rest}" -gt 200 ]; do
+        send_part '%s' "${rest:0:200}"
+        rest="${rest:200}"
+    done
+    send_part "%s$2" "$rest"
+}
+
+# print_line <text> - echo that is never cut short. Text that echo would read as
+# its options, such as -n, is still for echo.
+print_line() {
+    case "$1" in
+        -|-*[!neE]*|[!-]*|'') send_whole "$1" '\n' 2>/dev/null ;;
+        *) echo "$1" ;;
+    esac
+}
+
 # cortado_record <type> <text> - tell cortado_supervise how far this render got.
 # A dot, one letter, the text, then a NUL, which no Bash string can hold. The dot
 # may be lost: a read that ends its wait as the record arrives drops one byte.
 _CORTADO_SUPERVISED=false
 cortado_record() {
     [ "$_CORTADO_SUPERVISED" = true ] || return 0
-    { builtin printf '.%s%s\0' "$1" "$2" >&19; } 2>/dev/null
+    { send_whole ".$1$2" '\0'; } 2>/dev/null >&19
 }
 
 # Hand over the finished line, or print it when nothing supervises the render.
@@ -1533,7 +1563,7 @@ print_partial_render() {
     case "$TERMINAL_WIDTH" in ''|*[!0-9]*|0*|??????*) TERMINAL_WIDTH=80 ;; esac
     LAYOUT_MODE=$render_layout
     lay_out_reply "$render_sections" "$render_joint" "$render_reserve"
-    echo "$REPLY"
+    print_line "$REPLY"
 }
 
 # The middle shell, a process substitution whose stdout is the record pipe and
@@ -1633,7 +1663,7 @@ cortado_supervise() {
                 # The line is there. From here a signal changes nothing: the
                 # render gets a moment to remove its temp directory.
                 trap '' TERM INT HUP
-                echo "$render_line"
+                print_line "$render_line"
                 render_state='printed waiting'
                 ;;
             *) continue ;;
