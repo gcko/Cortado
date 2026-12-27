@@ -4,6 +4,30 @@ All notable changes to Cortado, newest first.
 
 Cortado is a fork of [Barista](https://github.com/pstuart/Barista) by Patrick D. Stuart. 2.0.0 is Cortado's first release of its own. The versions from 1.8.0 down are Barista releases.
 
+## 2.3.0
+
+A stuck module no longer blanks the statusline, and the themes finally look different.
+
+- When a module hangs, Cortado prints the readings it has, `--` for the rest, and what was stuck. `RENDER_TIMEOUT` sets the limit, 6 seconds by default (#164).
+- The `minimal`, `vibrant` and `nerd` themes each have their own look (#166).
+- With `USE_ICONS="false"` or the `monochrome` theme, Cortado's own text is plain ASCII, apart from the progress bar (#159).
+- Each render starts far fewer processes: 39 instead of 99 for a default render on macOS (#167).
+
+### Check before you upgrade
+
+- If you already use `minimal`, `vibrant` or `nerd`, your line will change. `nerd` needs a Nerd Font for its icons.
+- A custom module that reads one of Cortado's icon or status mark settings must now supply its own default.
+- `CORTADO_CONF_ALLOW_BASH=1` is deprecated and goes away in 3.0.0. `cortado config --migrate --dry-run` lists the lines to change (#168).
+
+### Fixes
+
+- Reinstalling keeps the statusline that uninstall restores (#175), and uninstall keeps a statusline that belongs to another tool (#157).
+- The battery's `⚡` shows only when the laptop is plugged in (#159).
+- Debug renders no longer wait forever on a stuck helper process (#149).
+- Installer messages show paths exactly, and PATH advice fits your shell (#152).
+
+Releases are now built and signed by CI (#154). The `default` theme's look is otherwise unchanged.
+
 ## 2.2.0
 
 Install Cortado with Homebrew, or without git at all.
