@@ -285,18 +285,29 @@ load_settings() {
 # RECORDS FOR THE SUPERVISOR
 # =============================================================================
 
+# send_record_part <format> <text> - printf, finished if it is interrupted. Bash
+# 3.2 gives up a write when a child ends during it. It keeps up to 1024 bytes,
+# which the next output would print, so send those from here, and drops the rest,
+# so the text must be short: 200 characters are at most 800 bytes.
+send_record_part() {
+    local i
+    builtin printf "$1" "$2" ||
+        for ((i = 0; i < 20; i++)); do ! builtin printf '%s' '' || break; done
+}
+
 # cortado_record <type> <text> - tell cortado_supervise how far this render got.
 # A dot, one letter, the text, then a NUL, which no Bash string can hold. The dot
 # may be lost: a read that ends its wait as the record arrives drops one byte.
 _CORTADO_SUPERVISED=false
 cortado_record() {
     [ "$_CORTADO_SUPERVISED" = true ] || return 0
-    local i
-    # Bash 3.2 gives up a write when a child ends during it. It keeps the text,
-    # which the next output would print, so send the rest from here.
+    local part=".$1" rest="$2"
     {
-        builtin printf '.%s%s\0' "$1" "$2" ||
-            for ((i = 0; i < 20; i++)); do ! builtin printf '%s' '' || break; done
+        while [ "${#rest}" -gt 200 ]; do
+            send_record_part '%s' "$part${rest:0:200}"
+            part='' rest="${rest:200}"
+        done
+        send_record_part '%s\0' "$part$rest"
     } 2>/dev/null >&19
 }
 

@@ -702,22 +702,26 @@ print(pid)' "$PROJECT_ROOT/cortado.sh")
 assert_eq 'a render that reads a terminal stays in the foreground' "$foreground" "$(cat "$config/group" 2>/dev/null)"
 
 echo '=== a message whose write is interrupted ==='
-# Bash 3.2 gives up a write when a child ends during it, keeps the text, and
-# prints it to whatever is stdout next. A full pipe holds the write up, two
-# children end meanwhile, and then a reader empties the pipe.
-mkdir "$TEST_BASE/record" || exit 1
-mkfifo "$TEST_BASE/record/pipe" || exit 1
-sed -n '/^cortado_record() {/,/^}/p' "$PROJECT_ROOT/cortado.sh" > "$TEST_BASE/record/function"
-printf '%s\n' '. "$1/function"' '_CORTADO_SUPERVISED=true' \
-    'exec 19<>"$1/pipe"' \
+# Bash 3.2 gives up a write when a child ends during it, drops what it had not
+# formatted yet, and prints what it had to whatever is stdout next. A full pipe
+# holds the write up, two children end meanwhile, and then a reader empties it.
+sed -n '/^send_record_part() {/,/^}/p; /^cortado_record() {/,/^}/p' "$PROJECT_ROOT/cortado.sh" > "$TEST_BASE/record.function"
+printf '%s\n' '. "$1.function"' '_CORTADO_SUPERVISED=true' \
+    'mkdir "$1" && mkfifo "$1/pipe" && exec 19<>"$1/pipe" || exit 1' \
     'perl -MFcntl -e '\''sysopen(P, $ARGV[0], O_WRONLY | O_NONBLOCK) or die; for my $n (4096, 1) { 1 while syswrite(P, "x" x $n) }'\'' "$1/pipe"' \
     '(exec < "$1/pipe" 19>&-; sleep 1.5; exec cat) > "$1/received" &' 'reader=$!' \
     'sleep 0.4 & sleep 0.8 &' \
-    'cortado_record L "the line"' 'echo printed' \
-    'exec 19>&-' 'wait "$reader"' > "$TEST_BASE/record/script"
-out=$(bounded_bash "$TEST_BASE/record/script" "$TEST_BASE/record" 2>/dev/null | tr '\0' '@')
-assert_eq 'an interrupted message is not printed' printed "$out"
-assert_eq 'an interrupted message arrives, once' '.Lthe line@' "$(tr -d x < "$TEST_BASE/record/received" | tr '\0' '@')"
+    'cortado_record L "$2"' 'echo printed' \
+    'exec 19>&-' 'wait "$reader"' > "$TEST_BASE/record.script"
+long=$(perl -e 'print "\xf0\x9f\x93\x81 a reading | " x 250, "\xff\xfe", "b" x 199')
+for text in 'the line' "$long"; do
+    rm -rf "$TEST_BASE/record"
+    out=$(bounded_bash "$TEST_BASE/record.script" "$TEST_BASE/record" "$text" 2>/dev/null | tr '\0' '@')
+    assert_eq "an interrupted message of ${#text} characters is not printed" printed "$out"
+    printf '.L%s\0' "$text" > "$TEST_BASE/record.sent"
+    assert_rc "an interrupted message of ${#text} characters arrives whole, once" 0 \
+        cmp -s "$TEST_BASE/record.sent" <(LC_ALL=C tr -d x < "$TEST_BASE/record/received")
+done
 
 echo '=== commands are not supervised ==='
 new_case command '/bin/sh -c '\''ps -o pgid= -p $$ | tr -d " "'\'' > "$CLAUDE_CONFIG_DIR/group"'
