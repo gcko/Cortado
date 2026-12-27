@@ -306,11 +306,12 @@ send_whole() {
     send_part "%s$2" "$rest"
 }
 
-# print_line <text> - echo that is never cut short.
+# print_line <text> - echo that is never cut short. Text that echo would read as
+# its options, such as -n, is still for echo.
 print_line() {
     case "$1" in
-        -*) echo "$1" ;;
-        *) send_whole "$1" '\n' 2>/dev/null ;;
+        -|-*[!neE]*|[!-]*|'') send_whole "$1" '\n' 2>/dev/null ;;
+        *) echo "$1" ;;
     esac
 }
 
