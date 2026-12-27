@@ -32,7 +32,7 @@ new_case() {
     chmod 700 "$config" "$config/cortado-modules" "$config/cortado-cache" || exit 1
     printf '%s\n' 'TERMINAL_WIDTH=200' "$@" > "$config/cortado.conf"
     chmod 600 "$config/cortado.conf"
-    for id in stuck spin deaf told slow short nap bytes writer crash signals; do
+    for id in stuck spin deaf told slow slower short nap bytes writer crash signals; do
         case "$id" in
             stuck) body='enter; sleep 86.4 | cat' ;;
             spin) body='enter; while :; do :; done' ;;
@@ -41,6 +41,7 @@ new_case() {
             short) body='enter; sleep 0.8; echo "short done"' ;;
             nap) body='echo napped' ;;
             slow) body='enter; sleep 2.2; echo "slow done"' ;;
+            slower) body='sleep 3.5; echo "slower done"' ;;
             bytes) body='perl -e '\''print map { chr } grep { $_ != 10 } 1 .. 255'\' ;;
             writer) body='printf "Lforged\0Z\0" >&19; printf "Lforged\0Z\0" >&3; echo written' ;;
             signals) body='perl -e "$SHOW_SIGNALS"' ;;
@@ -158,6 +159,36 @@ new_case platform 'MODULE_ORDER="stuck,battery"' 'MODULE_BATTERY=true' 'CORTADO_
 COLUMNS=12 render_stuck
 assert_eq 'the fallback leaves out other platforms and follows COLUMNS' $'stuck --\nTimed out: stuck' "$out"
 
+# Without a usable width it is 80, less the 20 kept free on the right.
+for columns in 08 0 1x 100000 ''; do
+    new_case "columns-$columns" 'MODULE_ORDER="directory,context,model,stuck"' 'RENDER_TIMEOUT=1' 'TERMINAL_WIDTH='
+    COLUMNS=$columns render_stuck
+    assert_eq "the fallback with COLUMNS='$columns'" \
+        $'📁 ws | 📊 ██░░░░░░ 25% 🟢 (110k→⚡) | 🤖 Opus | stuck --\nTimed out: stuck' "$out"
+    assert_eq "the fallback with COLUMNS='$columns': nothing on stderr" '' "$err"
+done
+
+# The dot shows the spaces and newlines at the end.
+layout_case() {
+    new_case "layout-$1" 'MODULE_ORDER="model,nap,stuck"' 'RENDER_TIMEOUT=1' 'TERMINAL_WIDTH=30' \
+        'RIGHT_SIDE_RESERVE=5' "LAYOUT_MODE=$1"
+    render_stuck
+    out=$(sed $'s/\x1b\\[[0-9;]*m//g' "$case_dir/out"; echo .)
+    assert_eq "the fallback in the $1 layout" "$2"$'\n.' "$out"
+}
+layout_case smart $'🤖 Opus | napped\nstuck --\nTimed out: stuck'
+layout_case none '🤖 Opus | napped | stuck -- | Timed out: stuck'
+layout_case newline $'🤖 Opus | napped | stuck -- | Timed out: stuck\n'
+layout_case truncate '🤖 Opus | napped | stu...'
+layout_case wrap '🤖 Opus | napped | stuck -- | Timed out: stuck              '
+
+# A project may leave modules out, not add one of the user's.
+new_case project 'MODULE_ORDER="model,stuck"' 'RENDER_TIMEOUT=1'
+echo 'MODULE_ORDER="stuck,nap,model"' > "$case_dir/ws/.cortado.conf"
+render_stuck
+assert_eq 'the fallback leaves out a user module that only the project lists' \
+    'stuck -- | model -- | Timed out: stuck' "$out"
+
 echo '=== the module that used the time is the one named ==='
 # named <name> <order> <budget> <record pattern> <readings> <expected line>
 named() {
@@ -209,6 +240,22 @@ assert_nothing_left 'a layout that hangs'
 named 'the clock is set back while a module runs' nap,stuck 1 'M*' -1000 \
     'napped | stuck -- | Timed out: stuck'
 assert_nothing_left 'a clock that was set back'
+
+# A clock that steps back a second hides a wait, which then looks like a pipe that
+# closed. Here every other wait is hidden.
+new_case step 'MODULE_ORDER="model,slower"' 'RENDER_TIMEOUT=20'
+cat > "$case_dir/env.sh" <<'EOF'
+step_back() {
+    [ "$1" = 'now=$SECONDS' ] && [ "${FUNCNAME[1]}" = cortado_supervise ] &&
+        [ "$render_state$record" = modules ] || return 0
+    hide=$((1 - ${hide:-0}))
+    [ "$hide" = 0 ] || SECONDS=$last
+}
+set -T
+trap 'step_back "$BASH_COMMAND"' DEBUG
+EOF
+BASH_ENV="$case_dir/env.sh" render_case
+assert_eq 'a clock that steps back a second does not stop the render' '🤖 Opus | slower done' "$out"
 
 echo '=== the machine sleeps during a render ==='
 # freeze <name> <seconds> <who> <shell> - stop a render that takes a second in
@@ -395,6 +442,8 @@ done
 kill -TERM "$pid"
 rc=0
 wait "$pid" 2>/dev/null || rc=$?
+if [ -e "$config/told" ]; then pass 'a module is asked to stop before it is killed'
+else fail 'a module is asked to stop before it is killed'; fi
 assert_eq 'a signal while the module is being stopped does not lose the line' 'told -- | Timed out: told' "$(cat "$case_dir/out")"
 assert_eq 'a signal while the module is being stopped: exit status' 0 "$rc"
 assert_nothing_left 'a signal while the module is being stopped'
@@ -442,6 +491,78 @@ EOF
 BASH_ENV="$case_dir/env.sh" render_case
 assert_eq 'a signal while the group is being read: exit status' 143 "$rc"
 assert_nothing_left 'a signal while the group is being read'
+
+# Bash 3.2 runs a trap inside the read it interrupts. A second signal can garble
+# the first one's commands, so that "exit" runs and stop_render does not.
+# Later versions wait for the read, and hide a trap's commands from DEBUG.
+if [ "${BASH_VERSINFO[0]}" = 3 ]; then
+    new_case garbled 'MODULE_ORDER="stuck"' 'RENDER_TIMEOUT=20'
+    cat > "$case_dir/env.sh" <<'EOF'
+skip_stop() {
+    case "$1" in
+        'now=$SECONDS')
+            [ -s "$CLAUDE_CONFIG_DIR/group" ] && [ ! -e "$CLAUDE_CONFIG_DIR/signalled" ] || return 0
+            : > "$CLAUDE_CONFIG_DIR/signalled"
+            # Later, because no DEBUG trap runs inside this one.
+            { sleep 0.3; kill -TERM "$$"; } & ;;
+        stop_render)
+            [ ! -e "$CLAUDE_CONFIG_DIR/skipped" ] || return 0
+            : > "$CLAUDE_CONFIG_DIR/skipped"
+            return 1 ;;
+    esac
+}
+shopt -s extdebug # A trap that returns 1 skips the command.
+trap 'skip_stop "$BASH_COMMAND"' DEBUG
+EOF
+    BASH_ENV="$case_dir/env.sh" render_case
+    if [ -e "$config/skipped" ]; then pass 'a signal whose trap is garbled: the trap was cut'
+    else fail 'a signal whose trap is garbled: the trap was cut'; fi
+    assert_eq 'a signal whose trap is garbled: exit status' 143 "$rc"
+    assert_eq 'a signal whose trap is garbled: no line' '' "$out"
+    assert_nothing_left 'a signal whose trap is garbled'
+fi
+
+# send_at <signal> <command> - sets env, to signal the supervisor once, just
+# before it runs the command.
+send_at() {
+    env="$case_dir/env.sh"
+    printf 'signal=%q\nat=%q\n' "$1" "$2" > "$env"
+    cat >> "$env" <<'EOF'
+send_signal() {
+    [ "$1" = "$at" ] && [ "${FUNCNAME[1]}" = cortado_supervise ] &&
+        [ ! -e "$CLAUDE_CONFIG_DIR/signalled" ] || return 0
+    : > "$CLAUDE_CONFIG_DIR/signalled"
+    kill "-$signal" "$$"
+}
+set -T
+trap 'send_signal "$BASH_COMMAND"' DEBUG
+EOF
+}
+
+# There is no render yet, and descriptor 19 is the caller's or closed.
+for at in 'last=$SECONDS' 'exec 18>&1' 'exec 19< <(start_render)'; do
+    new_case "before-${at%%[!a-z]*}-${#at}" 'MODULE_ORDER="model"'
+    send_at TERM "$at"
+    echo 'untouched' > "$case_dir/other"
+    exec 19< "$case_dir/other"
+    BASH_ENV="$env" render_case
+    rest=
+    IFS= read -r rest <&19
+    exec 19<&-
+    assert_eq "a signal before $at was sent" yes "$([ ! -e "$config/signalled" ] || echo yes)"
+    assert_eq "a signal before $at: exit status" 143 "$rc"
+    # The shell that started it may say "Terminated".
+    assert_eq "a signal before $at: nothing on stderr" '' "$(grep 'cortado\.sh: ' "$case_dir/err")"
+    assert_eq "a signal before $at: the caller's descriptor is not read" untouched "$rest"
+done
+
+# Bash 3.2 can restore the old action for ALRM before it stops its own timer.
+new_case timer 'MODULE_ORDER="model"'
+send_at ALRM 'now=$SECONDS'
+BASH_ENV="$env" render_case
+assert_eq 'a timer that fires late: the signal was sent' yes "$([ ! -e "$config/signalled" ] || echo yes)"
+assert_eq 'a timer that fires late does not end the script' '🤖 Opus' "$out"
+assert_eq 'a timer that fires late: exit status' 0 "$rc"
 
 echo '=== the reader of the line is gone ==='
 # A CI runner starts its jobs with SIGPIPE ignored.
@@ -511,11 +632,36 @@ done
 assert_eq 'nothing is written to a descriptor of the caller' '' "$(cat "$case_dir/other")"
 
 # The supervisor needs descriptor 19. Without it the render does without one.
+# With 7 open, Bash keeps its copy of stderr in the next one up, and at 17 the
+# payload parser has none left.
 new_case limited 'MODULE_ORDER="model"'
-for limit in 18 19 20; do
-    out=$(ulimit -n "$limit"; CLAUDE_CONFIG_DIR="$config" TMPDIR="$case_dir/tmp" /bin/bash "$PROJECT_ROOT/cortado.sh" < "$case_dir/payload" 2>&1)
-    assert_eq "at most $limit open files" '🤖 Opus' "$out"
+for limits in '17 7>&-' '18 7>&-' '18 7>/dev/null' '19 7>&-' '19 7>/dev/null' '20 7>&-'; do
+    out=$(eval "exec 3>&- 4>&- 5>&- 6>&- 8>&- 9>&- ${limits#* }"; ulimit -n "${limits%% *}"
+        CLAUDE_CONFIG_DIR="$config" TMPDIR="$case_dir/tmp" /bin/bash "$PROJECT_ROOT/cortado.sh" < "$case_dir/payload" 2>&1)
+    assert_eq "at most ${limits%% *} open files, ${limits#* }" '🤖 Opus' "$out"
 done
+
+# Descriptor 17 is to be a copy of stderr, and there is none. Such a render runs
+# without a supervisor, in the caller's process group. Perl opens a missing
+# stderr itself, so it has to close it again.
+new_case closed 'MODULE_ORDER="model,short"'
+rc=0
+out=$(CLAUDE_CONFIG_DIR="$config" TMPDIR="$case_dir/tmp" perl -MPOSIX -e 'alarm 50; POSIX::close(2); exec @ARGV' \
+    /bin/bash "$PROJECT_ROOT/cortado.sh" < "$case_dir/payload") || rc=$?
+assert_eq 'a caller without stderr' '🤖 Opus | short done' "$out"
+assert_eq 'a caller without stderr: exit status' 0 "$rc"
+# Later versions of Bash open one themselves as well.
+[ "${BASH_VERSINFO[0]}" -gt 3 ] ||
+    assert_eq 'a caller without stderr: no supervisor' "$own_group" "$(cat "$config/group" 2>/dev/null)"
+
+new_case finished 'MODULE_ORDER="model"'
+cat > "$case_dir/env.sh" <<'EOF'
+kill() { [ "$1" != -TERM ] || : > "$CLAUDE_CONFIG_DIR/stopped"; builtin kill "$@"; }
+EOF
+BASH_ENV="$case_dir/env.sh" render_case
+assert_eq 'a finished render' '🤖 Opus' "$out"
+if [ ! -e "$config/stopped" ]; then pass 'a finished render is not stopped once more'
+else fail 'a finished render is not stopped once more'; fi
 
 new_case streams 'MODULE_ORDER="model"' 'echo "to stdout"' 'echo "to stderr" >&2'
 CORTADO_CONF_ALLOW_BASH=1 render_case

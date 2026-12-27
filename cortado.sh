@@ -577,15 +577,19 @@ get_module_function() {
     REPLY="module_${1//-/_}"
 }
 
-# Whether the module's header names this platform. An empty CORTADO_OS
-# (unsupported platform) matches no platform list.
-module_supported() {
+# Whether the module may run: its header names this platform (an empty
+# CORTADO_OS, an unsupported platform, matches none), and a user module is in
+# the trusted order.
+module_allowed() {
     local platforms
     registered_module_key "$1" || return 1
     platforms="${!REPLY}"
     platforms="${platforms#*|*|}"
-    case ",$platforms," in *",${CORTADO_OS:-},"*) return 0 ;; esac
-    return 1
+    case ",$platforms," in *",${CORTADO_OS:-},"*) ;; *) return 1 ;; esac
+    # An untrusted project may suppress or reorder already selected user
+    # modules. Only the trusted order can authorize sourcing a new one.
+    REPLY="_CORTADO_SOURCE_${REPLY#_CORTADO_MODULE_}"
+    [ -z "${!REPLY-}" ] || case ",$trusted_module_order," in *",$1,"*) ;; *) return 1 ;; esac
 }
 
 # Call the module function using the argument kind in its header. The caller
@@ -593,16 +597,13 @@ module_supported() {
 run_module() {
     local module_name="$1" current_dir="$2" input_json="$3"
     local func_name path dispatch args
-    module_supported "$module_name" || return 0
+    module_allowed "$module_name" || return 0
     registered_module_key "$module_name"
     path="_CORTADO_SOURCE_${REPLY#_CORTADO_MODULE_}"
     dispatch="${!REPLY}"
     dispatch="${dispatch#*|}"
     args="${dispatch%%|*}"
     if [ -n "${!path-}" ]; then
-        # An untrusted project may suppress or reorder already selected user
-        # modules. Only the trusted order can authorize sourcing a new one.
-        case ",$trusted_module_order," in *",$module_name,"*) ;; *) return 0 ;; esac
         # A false last command in the file is not a failure. The function
         # check below decides whether the module can run.
         # shellcheck source=/dev/null
@@ -1134,6 +1135,112 @@ wrap_at_separators_reply() {
     REPLY=$output
 }
 
+# lay_out_reply <sections> <separator> <reserve> - set REPLY to the line, or the
+# lines, that LAYOUT_MODE makes of the sections in the terminal's width.
+lay_out_reply() {
+    local sections="$1" separator="$2" right_reserve="$3" section
+    local layout_mode="${LAYOUT_MODE:-smart}"
+    local output=""
+
+    case "$layout_mode" in
+        smart)
+            # Smart mode (default): join with separator, wrap at separator boundaries
+            # when content would exceed terminal width minus reserve
+            terminal_width_reply
+            case "$REPLY" in
+                # Not a plain number: the layout's arithmetic may stop, so a
+                # $( ) contains it.
+                ''|0?*|*[!0-9]*)
+                    output=$(wrap_at_separators "$sections" "$separator" "$right_reserve" "$REPLY") ;;
+                *)
+                    wrap_at_separators_reply "$sections" "$separator" "$right_reserve" "$REPLY"
+                    echo_reply
+                    output=$REPLY ;;
+            esac
+            ;;
+        newline)
+            # Newline mode: join all with separator, add newline at end
+            # Forces Claude's right-side to next line
+            local first=true
+            while IFS= read -r section || [ -n "$section" ]; do
+                [ -z "$section" ] && continue
+                if [ "$first" = true ]; then
+                    output="$section"
+                    first=false
+                else
+                    output="${output}${separator}${section}"
+                fi
+            done <<< "$sections"
+            output="${output}"$'\n'
+            ;;
+        wrap)
+            # Wrap mode: join all with separator, pad to next line boundary
+            local first=true
+            while IFS= read -r section || [ -n "$section" ]; do
+                [ -z "$section" ] && continue
+                if [ "$first" = true ]; then
+                    output="$section"
+                    first=false
+                else
+                    output="${output}${separator}${section}"
+                fi
+            done <<< "$sections"
+            terminal_width_reply
+            local term_width=$REPLY
+            local output_len
+            measure_wrap_width "$output" output_len
+            local remainder=$((output_len % term_width))
+            if [ "$remainder" -ne 0 ]; then
+                local padding_needed=$((term_width - remainder))
+                local padding
+                padding=$(printf "%${padding_needed}s" "")
+                output="${output}${padding}"
+            fi
+            ;;
+        truncate)
+            # Truncate mode: join all with separator, cut to fit with Claude's right-side
+            local first=true
+            while IFS= read -r section || [ -n "$section" ]; do
+                [ -z "$section" ] && continue
+                if [ "$first" = true ]; then
+                    output="$section"
+                    first=false
+                else
+                    output="${output}${separator}${section}"
+                fi
+            done <<< "$sections"
+            terminal_width_reply
+            local term_width=$REPLY
+            local available_width=$((term_width - right_reserve))
+            (( available_width >= 0 )) || available_width=0
+            local output_len
+            scan_layout "$output" output_len -1 0 "$available_width"
+            if [ "$output_len" -gt "$available_width" ]; then
+                local ellipsis='...'
+                if (( available_width < 3 )); then
+                    ellipsis=${ellipsis:0:available_width}
+                fi
+                scan_layout "$output" output "$((available_width - ${#ellipsis}))"
+                output="${output}${ellipsis}"$'\033[0m'
+            fi
+            ;;
+        none)
+            # No layout adjustments - just join with separator
+            local first=true
+            while IFS= read -r section || [ -n "$section" ]; do
+                [ -z "$section" ] && continue
+                if [ "$first" = true ]; then
+                    output="$section"
+                    first=false
+                else
+                    output="${output}${separator}${section}"
+                fi
+            done <<< "$sections"
+            ;;
+    esac
+    REPLY=$output
+}
+
 # =============================================================================
 # MAIN EXECUTION
 # =============================================================================
@@ -1275,12 +1382,13 @@ render_statusline() {
     IFS=',' read -r -a modules <<< "$module_order"
     for module in "${modules[@]}"; do
         remove_render_spaces module
-        if [ -n "$module" ] && is_module_enabled "$module" && module_supported "$module"; then
+        if [ -n "$module" ] && is_module_enabled "$module" && module_allowed "$module"; then
             due="$due$module,"
         fi
     done
     # What the supervisor needs for a line of its own, should this one not come.
     cortado_record J "$render_separator"
+    cortado_record Y "${LAYOUT_MODE:-}"
     cortado_record W "${TERMINAL_WIDTH:-}"
     cortado_record X "$RIGHT_SIDE_RESERVE"
     cortado_record S "$sections"
@@ -1320,111 +1428,8 @@ render_statusline() {
             fi
         done
     fi
-    # =============================================================================
-    # TERMINAL-WIDTH-AWARE OUTPUT
-    # =============================================================================
-
-    local layout_mode="${LAYOUT_MODE:-smart}"
-    local right_reserve="${RIGHT_SIDE_RESERVE:-20}"
-    local output=""
-
-    case "$layout_mode" in
-        smart)
-            # Smart mode (default): join with separator, wrap at separator boundaries
-            # when content would exceed terminal width minus reserve
-            terminal_width_reply
-            case "$REPLY" in
-                # Not a plain number: the layout's arithmetic may stop, so a
-                # $( ) contains it.
-                ''|0?*|*[!0-9]*)
-                    output=$(wrap_at_separators "$sections" "$render_separator" "$right_reserve" "$REPLY") ;;
-                *)
-                    wrap_at_separators_reply "$sections" "$render_separator" "$right_reserve" "$REPLY"
-                    echo_reply
-                    output=$REPLY ;;
-            esac
-            ;;
-        newline)
-            # Newline mode: join all with separator, add newline at end
-            # Forces Claude's right-side to next line
-            local first=true
-            while IFS= read -r section || [ -n "$section" ]; do
-                [ -z "$section" ] && continue
-                if [ "$first" = true ]; then
-                    output="$section"
-                    first=false
-                else
-                    output="${output}${render_separator}${section}"
-                fi
-            done <<< "$sections"
-            output="${output}"$'\n'
-            ;;
-        wrap)
-            # Wrap mode: join all with separator, pad to next line boundary
-            local first=true
-            while IFS= read -r section || [ -n "$section" ]; do
-                [ -z "$section" ] && continue
-                if [ "$first" = true ]; then
-                    output="$section"
-                    first=false
-                else
-                    output="${output}${render_separator}${section}"
-                fi
-            done <<< "$sections"
-            terminal_width_reply
-            local term_width=$REPLY
-            local output_len
-            measure_wrap_width "$output" output_len
-            local remainder=$((output_len % term_width))
-            if [ "$remainder" -ne 0 ]; then
-                local padding_needed=$((term_width - remainder))
-                local padding
-                padding=$(printf "%${padding_needed}s" "")
-                output="${output}${padding}"
-            fi
-            ;;
-        truncate)
-            # Truncate mode: join all with separator, cut to fit with Claude's right-side
-            local first=true
-            while IFS= read -r section || [ -n "$section" ]; do
-                [ -z "$section" ] && continue
-                if [ "$first" = true ]; then
-                    output="$section"
-                    first=false
-                else
-                    output="${output}${render_separator}${section}"
-                fi
-            done <<< "$sections"
-            terminal_width_reply
-            local term_width=$REPLY
-            local available_width=$((term_width - right_reserve))
-            (( available_width >= 0 )) || available_width=0
-            local output_len
-            scan_layout "$output" output_len -1 0 "$available_width"
-            if [ "$output_len" -gt "$available_width" ]; then
-                local ellipsis='...'
-                if (( available_width < 3 )); then
-                    ellipsis=${ellipsis:0:available_width}
-                fi
-                scan_layout "$output" output "$((available_width - ${#ellipsis}))"
-                output="${output}${ellipsis}"$'\033[0m'
-            fi
-            ;;
-        none)
-            # No layout adjustments - just join with separator
-            local first=true
-            while IFS= read -r section || [ -n "$section" ]; do
-                [ -z "$section" ] && continue
-                if [ "$first" = true ]; then
-                    output="$section"
-                    first=false
-                else
-                    output="${output}${render_separator}${section}"
-                fi
-            done <<< "$sections"
-            ;;
-    esac
-
+    lay_out_reply "$sections" "$render_separator" "${RIGHT_SIDE_RESERVE:-20}"
+    output=$REPLY
     finish_render "$output"
 }
 
@@ -1458,6 +1463,7 @@ take_record() {
         G*) render_group=$text ;;
         B*) render_budget=$text ;;
         J*) render_joint=$text ;;
+        Y*) render_layout=$text ;;
         W*) render_width=$text ;;
         X*) render_reserve=$text ;;
         S*) render_sections=$text ;;
@@ -1483,7 +1489,7 @@ stop_render() {
     local record signal i dir
     while [ -z "$render_group" ] && IFS= read -r -d '' -t 2 record <&19; do
         take_record "$record"
-    done
+    done 2>/dev/null # Descriptor 19 may not be open yet.
     # Up to a second for the render's own cleanup, then no more waiting.
     for signal in TERM KILL; do
         for ((i = 0; i < 20; i++)); do
@@ -1525,7 +1531,9 @@ print_partial_render() {
     TERMINAL_WIDTH=$render_width
     [ -n "$TERMINAL_WIDTH" ] || TERMINAL_WIDTH=${COLUMNS:-}
     case "$TERMINAL_WIDTH" in ''|*[!0-9]*|0*|??????*) TERMINAL_WIDTH=80 ;; esac
-    wrap_at_separators "$render_sections" "$render_joint" "$render_reserve"
+    LAYOUT_MODE=$render_layout
+    lay_out_reply "$render_sections" "$render_joint" "$render_reserve"
+    echo "$REPLY"
 }
 
 # The middle shell, a process substitution whose stdout is the record pipe and
@@ -1568,24 +1576,31 @@ start_render() {
 # records, because the capture and the payload parser use those below 10.
 cortado_supervise() {
     local render_group='' render_budget render_line='' render_state=starting render_status=''
-    local render_joint=' | ' render_width='' render_reserve=20 render_sections='' render_due=''
+    local render_joint=' | ' render_layout='' render_width='' render_reserve=20 render_sections='' render_due=''
     local render_clock=0 render_since=0 render_most=0 render_slowest=startup
-    local record rest now last note REPLY
+    local record rest now last note quiet=false REPLY
     render_budget_reply
     render_budget=$REPLY
-    trap 'stop_render; exit 143' TERM
-    trap 'stop_render; exit 130' INT
-    trap 'stop_render; exit 129' HUP
     last=$SECONDS
     # The caller may have these open, and Bash 3.2 does not replace an open
     # descriptor above 9.
     exec 17>&- 18>&- 19>&-
     exec 18>&1
+    # Only now: before this there is no render, and descriptor 19 is the caller's.
+    trap 'stop_render; exit 143' TERM
+    trap 'stop_render; exit 130' INT
+    trap 'stop_render; exit 129' HUP
     exec 19< <(start_render)
     # Bash 3.2 puts back the old action for ALRM before it stops the timer of
     # read -t. By default a timer that fires in between ends the script. Set
     # here, so that the render does not inherit it.
     trap : ALRM
+    # Bash 3.2 runs a trap inside the read it interrupts. A second, different
+    # signal can then garble the first one's commands, so that "exit" runs and
+    # stop_render does not. This trap runs either way. It does not replace the
+    # others: alone it leaves more renders running. Rarely the two signals crash
+    # Bash itself, inside malloc, and then no trap runs and the render stays.
+    trap stop_render EXIT
 
     # Each wait is for a second at most and counts as one at most, however far
     # SECONDS moved: the machine may have slept, or its clock been set. The count
@@ -1602,9 +1617,12 @@ cortado_supervise() {
             render_clock=$((render_clock + 1))
         elif [ -z "$record" ]; then
             # The pipe closed early: the shell that reports the end is gone too.
-            render_state="$render_state ended"
-            break
+            # Twice in a row, because a clock that steps back hides one wait.
+            [ "$quiet" = false ] || { render_state="$render_state ended"; break; }
+            quiet=true
+            continue
         fi
+        quiet=false
         [ -n "$record" ] || continue
         take_record "$record"
         case "$render_due$render_state" in
@@ -1624,6 +1642,8 @@ cortado_supervise() {
         render_clock=0
         render_budget=2
     done
+
+    trap - EXIT
 
     # The last wait was for a module that is still running.
     [ -n "$record" ] || count_time "${render_due%%,*}" 1
@@ -1735,8 +1755,10 @@ EOF
 }
 
 # A command runs in this shell. So does a render that reads a terminal, which
-# would stop a background group, or that has a standard descriptor closed.
-if [ "$#" -gt 0 ] || [ -t 0 ] || ! : 17>&2 || ! { : 17<&0 18>&1 19>&1; } 2>/dev/null; then
+# would stop a background group, that has a standard descriptor closed, or that
+# may not open descriptor 19. That one is tried first: under a low limit a
+# failed 17>&2 would lose stderr.
+if [ "$#" -gt 0 ] || [ -t 0 ] || ! { : 19>&1 18>&1 17<&0; } 2>/dev/null || ! : 17>&2; then
     load_settings "$@"
     if [ "$#" -gt 0 ]; then
         cortado_cli_dispatch "$@"

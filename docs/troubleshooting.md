@@ -58,6 +58,7 @@ Cortado gives each statusline 6 seconds. One or two seconds after they run out, 
 
 The attempt is stopped, and nothing it was still working on is kept. A reading that always needs longer than `RENDER_TIMEOUT`, such as `git status` in a very large repository, therefore never appears, however often the statusline updates. To fix that, raise `RENDER_TIMEOUT` in your own `cortado.conf` (up to 60 seconds) or turn that module off. A project config can't change this setting.
 
+- With `LAYOUT_MODE=truncate` a long line can lose the note at its end, as it would any reading.
 - `Stopped: git` in place of `Timed out: git` means the attempt ended early, usually because something killed it.
 - `Timed out: startup` means the time went before the first module ran, for example on a slow config or a busy machine.
 - `cortado: stopped while starting` means the attempt ended before it reached any module.
