@@ -15,7 +15,7 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 section="${INSTALL_TEST_SECTION:-all}"
 if [ "$section" = all ]; then
     run_sections INSTALL_TEST_SECTION "${INSTALL_TEST_JOBS:-4}" "${BASH_SOURCE[0]}" \
-        newer own first plan faults-settings invalid reinstall faults-probe sample fresh generation restore backup publish
+        newer own own-kept own-calls own-works own-damaged first plan own-again faults-settings invalid reinstall faults-probe sample fresh generation restore backup publish
 fi
 
 TEST_BASE=$(mktemp -d) || exit 1
@@ -819,12 +819,12 @@ if section_is first; then
     assert_empty 'a stopped install leaves that folder empty' "$(ls -A "$config_dir/.cortado-backup" 2>/dev/null)"
 fi
 
-if section_is plan || section_is own; then
+case "$section" in plan | own*)
     # Each case starts from a finished install whose backup is good (it holds
     # old-command), overwritten (as 2.2.0 left it after a reinstall) or not there.
     config_dir="$TEST_BASE/plan"
     # So that ~/.claude names it.
-    ! section_is own || config_dir="$HOME/.claude"
+    [ "$section" = plan ] || config_dir="$HOME/.claude"
     settings="$config_dir/settings.json"
     manifest="$config_dir/.cortado-backup/manifest.json"
     mkdir "$config_dir" && printf '%s\n' "$old_settings" > "$settings" || exit 1
@@ -852,10 +852,11 @@ if section_is plan || section_is own; then
     # The line is in some manifest of the backup folder, restore point or not.
     kept_lines() { find "$config_dir/.cortado-backup" -name '*manifest.json' -exec jq -r .settings_statusline.command {} +; }
     snapshots() { find "$config_dir/.cortado-backup" -name 'snapshot.*' 2>/dev/null; }
-fi
+    ;;
+esac
 
 # shellcheck disable=SC1003,SC2016,SC2088 # Command text, not to be expanded here.
-if section_is own; then
+case "$section" in own*)
     # Scripts of the user's own that are named, or kept, as Cortado's are.
     my_script() { mkdir -p "${1%/*}" && printf '#!/bin/sh\necho %s\n' "$2" > "$1" && chmod +x "$1" || exit 1; }
     # What the statusLine shows, run as Claude Code runs it.
@@ -877,6 +878,14 @@ if section_is own; then
         assert_not_contains "$1: uninstall has no warning about it" 'Check the restored' "$(cat "$TEST_BASE/uninstall.log")"
         assert_rc "$1: the backup goes when told to" 1 test -e "$config_dir/.cortado-backup"
     }
+    # my_wrapper <path> <words that run Cortado>
+    my_wrapper() { mkdir -p "${1%/*}" && printf '#!/bin/bash\necho "MY-WRAP $(%s)"\n' "$2" > "$1" && chmod +x "$1" || exit 1; }
+    calls_copy="calls Cortado, so its statusLine"
+    ;;
+esac
+
+# shellcheck disable=SC1003,SC2016,SC2088 # Command text, not to be expanded here.
+if section_is own; then
     my_script "$HOME/dotfiles/status.sh" MY-DOTFILE
     mkdir "$HOME/bin" && ln -s "$HOME/dotfiles/status.sh" "$HOME/bin/cortado.sh" || exit 1
     # shellcheck disable=SC2016,SC2088 # Command text, not to be expanded here.
@@ -940,7 +949,10 @@ if section_is own; then
     uninstall_as '1\nn\n'
     assert_rc 'a clone in place is put back' 0 test -d "$config_dir/cortado/tests"
     assert_eq 'a clone in place: its line is back' "$own_command" "$(line)"
+fi
 
+# shellcheck disable=SC1003,SC2016,SC2088 # Command text, not to be expanded here.
+if section_is own-kept; then
     # A script kept in the installed copy: the directory returns with its line.
     # shellcheck disable=SC2016,SC2088
     for line in '~/.claude/cortado/mine.sh' "bash '$config_dir/cortado/mine.sh'" "$config_real/cortado/mine.sh --x" \
@@ -992,7 +1004,10 @@ if section_is own; then
         assert_eq "$line set since the install stays" "$line" "$(line)"
         assert_rc "$line set since the install: Cortado is gone" 1 test -e "$config_dir/cortado"
     done
+fi
 
+# shellcheck disable=SC1003,SC2016,SC2088 # Command text, not to be expanded here.
+if section_is own-damaged; then
     # A damaged copy is still Cortado: no uninstall puts it back, or leaves it.
     damage() {
         case "$2" in
@@ -1035,12 +1050,12 @@ if section_is own; then
         uninstall_as ''
         assert_rc "a directory of my own with cortado.sh $shape is left alone" 0 test -e "$config_dir/cortado/lib/mine.sh"
     done
+fi
 
+# shellcheck disable=SC1003,SC2016,SC2088 # Command text, not to be expanded here.
+if section_is own-calls; then
     # A script of the user's own that calls the installed copy goes dead with it,
     # so uninstall puts back the line from before that script.
-    # my_wrapper <path> <words that run Cortado>
-    my_wrapper() { mkdir -p "${1%/*}" && printf '#!/bin/bash\necho "MY-WRAP $(%s)"\n' "$2" > "$1" && chmod +x "$1" || exit 1; }
-    calls_copy="calls Cortado, so its statusLine"
     while IFS=@ read -r script line words <&3; do
         for again in no yes; do
             start_from good
@@ -1183,6 +1198,10 @@ LINES
     install_minimal "$config_dir"
     assert_rc 'a script that calls Cortado and no first backup: no restore point' 1 test -e "$manifest"
     assert_eq 'a script that calls Cortado and no first backup: its line is in the backup folder' '~/bin/wrap.sh' "$(kept_lines)"
+fi
+
+# shellcheck disable=SC1003,SC2016,SC2088 # Command text, not to be expanded here.
+if section_is own-works; then
     # A script that works without the installed copy is one to restore.
     for words in '~/src/cortado/cortado.sh' '"$HOME/src/cortado/cortado.sh"' '~/work/.claude/cortado/cortado.sh' \
         '~/.claude/cortado/cortado.sh.bak' '~/.claude/mycortado/cortado.sh' '"$HOME/My Projects/cortado/cortado.sh"' \
@@ -1213,6 +1232,7 @@ LINES
     # So is one in a cortado/ that the installer did not make, or that returns.
     start_from good
     mkdir "$config_dir/cortado/tests" || exit 1
+    my_wrapper "$HOME/bin/wrap.sh" '~/.claude/cortado/cortado.sh'
     set_line '~/bin/wrap.sh'
     install_minimal "$config_dir"
     assert_eq 'a script that calls a clone in place becomes the one to restore' '~/bin/wrap.sh' "$(restore_point)"
@@ -1233,7 +1253,10 @@ LINES
     assert_eq 'uninstall with a FIFO as the script exits 0' 0 "$?"
     : <> "$HOME/bin/fifo.sh"
     : <> "$config_dir/.cortado-backup/snapshot.x/manifest.json"
+fi
 
+# shellcheck disable=SC1003,SC2016,SC2088 # Command text, not to be expanded here.
+if section_is own-again; then
     # Uninstalling again deletes nothing the first one put back.
     for answers in '1\ny\n' '2\n'; do
         rm -rf "$config_dir" && mkdir -p "$config_dir/cortado" && printf '{}\n' > "$settings" || exit 1
